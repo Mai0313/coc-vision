@@ -62,7 +62,7 @@ omit = ["*/__init__.py"]
 [project]
 name = "coc-vision"
 version = "0.1.0"
-description = "Clash of Clans battle-card classifier trained on synthetic cards with PyTorch Lightning + Hydra"
+description = "Clash of Clans battle-card classifier and unit-icon detector trained on synthetic data with PyTorch Lightning + Hydra"
 authors = [
     { name = "Wei", email = "mai@mai0313.com" },
 ]

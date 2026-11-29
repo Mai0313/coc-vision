@@ -6,7 +6,7 @@
 
 </div>
 
-A Clash of Clans battle-card classifier for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc), trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
+Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc), a battle-card classifier and a detector of unit pictures on any screen, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
 
 Other Languages: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -48,11 +48,13 @@ Training and evaluation read `data/coc/` (ignored by git):
 ```text
 data/coc/
 ├── icons/19.32.4/   one transparent PNG per unit icon, rendered from the game's files, and manifest.json listing each icon's file, village (world), kind, names and data id
-└── cardrec/
-    ├── cards.json   each real card: the battle screen it was cut from, its box and its village
-    ├── truth.json   card id to the unit's English name, checked by hand
-    ├── cards/       the real card crops (112 x 153, cut from 1600 x 900 battle screens)
-    └── frames/      those battle screens; their battlefield fills the background around synthetic cards
+├── cardrec/
+│   ├── cards.json   each real card: the battle screen it was cut from, its box and its village
+│   ├── truth.json   card id to the unit's English name, checked by hand
+│   ├── cards/       the real card crops (112 x 153, cut from 1600 x 900 battle screens)
+│   └── frames/      those battle screens; their battlefield fills the background around synthetic cards
+├── scout/day/       other battle screens, kept apart from frames/; the detector's synthetic screens borrow their battlefield
+└── icon_exams/      labelled screens of other kinds, for testing the detector (see below)
 ```
 
 Training needs only `icons/`; without `cardrec/` the model is tested on synthetic cards, and without `frames/` synthetic backgrounds are noise. To keep the data elsewhere, set the path once per machine in `configs/local/default.yaml` (ignored by git), or pass `paths.coc_data_dir=...` for one run:
@@ -93,6 +95,53 @@ uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckp
 ### Use the model
 
 The ONNX model takes card crops (the card's centre plus or minus 56 px, y 735 to 888 on a 1600x900 battle screen) resized to 128x176, as RGB divided by 255 in a `(batch, 3, 176, 128)` tensor, and returns one logit per class. The label map lists each class in output order with its English and Chinese name, village (`world`), game data ids and icons; keep only the classes of the village on screen before taking the highest logit.
+
+## Unit-Icon Detector
+
+The detector takes a whole screen and returns a box around every unit picture on it, each with its unit (the classifier's classes and label map) and a score, wherever the game draws the picture and at whatever size: the battle card row, the army editor's cards and tiles, the saved armies, the donation window, chat requests. Nothing has to cut the pictures out first. It is a single-stage, anchor-free network: a ResNet18 feature pyramid predicts, on a grid of 8 x 8 px cells, how likely each cell is a picture's centre, the box around it and the unit.
+
+It trains only on synthetic screens. Six in ten are battle screens with a row of 1 to 14 synthetic cards laid out the way the game lays them out (cards 120 to 127 px apart, a wider gap between troops, clan castle troops, siege machine, heroes and spells, a card cut off where the row scrolls past the edge, empty slots after the last card). The rest are menus: windows and panels with grids or overlapping rows of unit tiles 44 to 200 px wide, carrying the marks those screens add (a count, a level badge, an info button, a housing-space or cost band), some greyed out or faded, beside decoy tiles and small badges with no unit in them, which stand in for hero equipment and pets and are never boxed. The battlefield behind both comes from `scout/day/`.
+
+It is tested on real screens it never trains on: the 77 labelled battle screens in `cardrec/frames/`, the gate it must keep passing, and the screens in `icon_exams/`, each box tagged with its picture's style, so the report gives every style its own numbers.
+
+```text
+data/coc/icon_exams/
+├── labels.json   each screen: its file, kind of screen, village, and boxes (box in pixels, English unit name or null for a box nobody is charged for, style)
+└── frames/       the screens
+```
+
+### Train
+
+```bash
+uv run --no-sync train experiment=unit_icons data.num_workers=24
+```
+
+Drawing the screens sets the pace again, so give it as many loader processes as the CPU can spare. Training ends by testing the best checkpoint on the real screens, and the run's output directory then holds `detect_report.json` and `detect_review.png`. The report has mAP at IoU 0.5; how many pictures were found with the right unit, found with the wrong one or missed; the boxes where there is no unit picture; the same per kind of screen and the found, wrong and missed counts per picture style; per-unit counts; and every mistake with its screen and box. The review sheet shows the screens with the most mistakes first, cropped to their boxes, with every box drawn: green right, red wrong unit (with the true one), orange no unit there, blue a box touching the screen's left or right edge where nothing is labelled (labels leave out cards the screen cuts off, so these are counted apart rather than as mistakes), magenta a picture missed.
+
+### Evaluate and predict
+
+```bash
+uv run --no-sync evaluate data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+```
+
+`predict` reads every PNG, JPEG or WebP screen in `data.predict_dir` (the labelled battle screens when left out) and writes each one, with its boxes and unit names drawn on it, under `predictions/` in the run's output directory, and all the boxes as `detections.json`: per screen its name, village, size and detections (box in the screen's pixels, class index, key, English name and score), strongest first. A screen's village comes from a `worlds.tsv` beside the screens (the file name without its extension, a tab, `day` or `night`); screens it does not name count as `data.default_world`, `day` unless set.
+
+### Export
+
+Write `coc-unit-icons.onnx` and its label map, and check that ONNX Runtime and PyTorch agree on every real screen:
+
+```bash
+uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-unit-icons.onnx
+```
+
+### Use the detector
+
+- **Input**: the whole screen resized to 1024x576 (bilinear, the way Pillow's `resize` does it), as RGB divided by 255 in a `(batch, 3, 576, 1024)` float32 tensor. Screens of another aspect ratio are stretched to it.
+- **Outputs**: `boxes` `(batch, 100, 4)` as `x1, y1, x2, y2` fractions of the screen's width and height; `scores` `(batch, 100)`, how sure the network is that a unit picture is centred there, strongest first; `class_logits` `(batch, 100, 144)` in the label map's order. Rows past the last detection are all zero.
+- **Decoding**: drop the rows whose score is 0; set the logits of the classes whose `world` is not the village on screen to minus infinity, take the softmax, and keep the best class and its probability `p`; a detection's final score is `score x p`, and those under 0.3 are not unit pictures. No NMS is needed: the network keeps only the cells whose score beats their eight neighbours and drops a box that overlaps a stronger one by more than half (IoU 0.5), so a picture yields one row. Multiply the boxes by the screen's width and height for pixels.
+
+The label map's `input` and `output` sections repeat these numbers.
 
 ## Training
 

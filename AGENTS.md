@@ -1,6 +1,6 @@
 # AGENTS.md
 
-CoC Vision trains a classifier for Clash of Clans battle cards with PyTorch Lightning + Hydra and exports it to ONNX for `Mai0313/ai_coc`, which loads it with onnxruntime. The repository started from `Mai0313/lightning-hydra-template`; the MNIST example stays beside the card task as the template's own end-to-end check, so keep every template capability (loggers, trainers, the Optuna search, predict and ONNX export) working.
+CoC Vision trains Clash of Clans vision models (a battle-card classifier and a detector of unit pictures on any screen) with PyTorch Lightning + Hydra and exports them to ONNX for `Mai0313/ai_coc`, which loads them with onnxruntime. The repository started from `Mai0313/lightning-hydra-template`; the MNIST example stays beside the card tasks as the template's own end-to-end check, so keep every template capability (loggers, trainers, the Optuna search, predict and ONNX export) working.
 
 ## Game data stays out of git
 

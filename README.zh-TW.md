@@ -6,7 +6,7 @@
 
 </div>
 
-為 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 辨識《部落衝突》戰鬥卡片的分類器，以 PyTorch Lightning + Hydra 訓練、以 `uv` 管理。專案由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 建立，保留其 MNIST 範例作為模板的端到端檢查。
+為 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落衝突》視覺模型：戰鬥卡片分類器，以及在任何畫面上找出單位圖片的偵測器，以 PyTorch Lightning + Hydra 訓練、以 `uv` 管理。專案由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 建立，保留其 MNIST 範例作為模板的端到端檢查。
 
 其他語言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -48,11 +48,13 @@ PyTorch wheel 透過互斥的 extra（`cu132` 與 `cpu`）選擇，請依您的�
 ```text
 data/coc/
 ├── icons/19.32.4/   每個單位圖示一張透明 PNG，由遊戲檔案繪出，以及列出每張圖示的檔案、村莊（world）、種類、名稱與資料 id 的 manifest.json
-└── cardrec/
-    ├── cards.json   每張真實卡片：切自哪張戰鬥畫面、位置框與村莊
-    ├── truth.json   卡片 id 對應單位英文名稱，經人工確認
-    ├── cards/       真實卡片切圖（112 x 153，切自 1600 x 900 的戰鬥畫面）
-    └── frames/      那些戰鬥畫面；其戰場區域用來填合成卡片周圍的背景
+├── cardrec/
+│   ├── cards.json   每張真實卡片：切自哪張戰鬥畫面、位置框與村莊
+│   ├── truth.json   卡片 id 對應單位英文名稱，經人工確認
+│   ├── cards/       真實卡片切圖（112 x 153，切自 1600 x 900 的戰鬥畫面）
+│   └── frames/      那些戰鬥畫面；其戰場區域用來填合成卡片周圍的背景
+├── scout/day/       其他戰鬥畫面，與 frames/ 分開；偵測器的合成畫面借用其戰場區域
+└── icon_exams/      其他種類的標註畫面，用來測試偵測器（見下方）
 ```
 
 訓練只需要 `icons/`；沒有 `cardrec/` 時改用合成卡片測試，沒有 `frames/` 時合成背景改為雜訊。資料要放在別處時，每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次路徑，或單次執行傳 `paths.coc_data_dir=...`：
@@ -93,6 +95,53 @@ uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckp
 ### 使用模型
 
 ONNX 模型的輸入是卡片切圖（在 1600x900 戰鬥畫面上以卡片中心左右各 56 px、y 735 到 888 切下），縮放到 128x176，以 RGB 除以 255 排成 `(batch, 3, 176, 128)`，輸出每一類一個 logit。標籤對照依輸出順序列出每一類的英文與中文名稱、所屬村莊（`world`）、遊戲資料 id 與圖示；取最高 logit 前，只保留畫面上那座村莊的類別。
+
+## 單位圖示偵測器
+
+偵測器的輸入是整張畫面，輸出畫面上每個單位圖片的框，各附單位（與分類器相同的類別與標籤對照）與分數，不論遊戲把圖片畫在哪裡、畫多大：戰鬥卡片列、軍隊編輯的卡片與小圖、已儲存的軍隊、增援視窗、聊天請求。不必先把圖片切出來。它是單階段、無 anchor 的網路：ResNet18 特徵金字塔在 8 x 8 px 的格子上預測每一格是圖片中心的可能性、圍住它的框與單位。
+
+訓練只用合成畫面。十張裡有六張是戰鬥畫面，依遊戲的排法放一列 1 到 14 張合成卡片（卡片間距 120 到 127 px，部隊、援軍部隊、攻城機器、英雄、法術之間留較寬的間隔，卡片列捲動超出畫面邊緣時卡片被切掉，最後一張後面有空格）。其餘是選單：視窗與面板上排著格狀或互相重疊成列的單位小圖，寬 44 到 200 px，帶著那些畫面會加的標記（數量、等級徽章、資訊按鈕、人口或費用欄），有些變灰或半透明，旁邊還有不含單位的誘餌小圖與小徽章，代替英雄裝備與寵物，一律不框。兩種畫面的背景戰場都取自 `scout/day/`。
+
+測試用訓練從不使用的真實畫面：`cardrec/frames/` 裡 77 張標註好的戰鬥畫面，是必須持續通過的門檻；以及 `icon_exams/` 裡的畫面，每個框都標記其圖片樣式，所以報告會分樣式各自計分。
+
+```text
+data/coc/icon_exams/
+├── labels.json   每張畫面：檔案、畫面種類、村莊，以及各個框（像素座標、單位英文名稱，或不計分的框為 null、樣式）
+└── frames/       這些畫面
+```
+
+### 訓練
+
+```bash
+uv run --no-sync train experiment=unit_icons data.num_workers=24
+```
+
+訓練速度同樣取決於畫面的繪製，所以在 CPU 有餘裕時盡量多給載入行程。訓練結束時會以最佳 checkpoint 在真實畫面上測試，該次執行的輸出目錄會有 `detect_report.json` 與 `detect_review.png`。報告包含 IoU 0.5 的 mAP；找到且單位正確、找到但單位錯誤、漏掉的圖片數；沒有單位圖片卻框出的數量；依畫面種類的同樣數字，以及依圖片樣式的正確、錯誤、漏掉數；各單位的計數；以及每個錯誤所在的畫面與框。檢視圖把錯誤最多的畫面排最前，裁到其框的範圍並畫出每個框：綠色正確，紅色單位錯誤（附正確單位），橘色該處沒有單位，藍色碰到畫面左右邊緣而該處沒有標註的框（標註不含被畫面切掉的卡片，所以另計而不算錯誤），洋紅色漏掉的圖片。
+
+### 評估與推論
+
+```bash
+uv run --no-sync evaluate data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+```
+
+`predict` 讀取 `data.predict_dir` 裡的每張 PNG、JPEG 或 WebP 畫面（省略時讀標註好的戰鬥畫面），把每張畫上框與單位名稱後寫到該次執行輸出目錄的 `predictions/` 下，並把所有框寫成 `detections.json`：每張畫面的名稱、村莊、尺寸與偵測結果（畫面像素座標的框、類別索引、key、英文名稱與分數），由強到弱排列。畫面的村莊取自畫面旁的 `worlds.tsv`（不含副檔名的檔名、一個 tab、`day` 或 `night`）；沒列出的畫面當作 `data.default_world`，未設定時為 `day`。
+
+### 匯出
+
+產生 `coc-unit-icons.onnx` 與其標籤對照，並檢查 ONNX Runtime 與 PyTorch 在每張真實畫面上一致：
+
+```bash
+uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-unit-icons.onnx
+```
+
+### 使用偵測器
+
+- **輸入**：整張畫面縮放到 1024x576（雙線性，與 Pillow 的 `resize` 相同），以 RGB 除以 255 排成 `(batch, 3, 576, 1024)` 的 float32 張量。其他長寬比的畫面直接拉伸到這個尺寸。
+- **輸出**：`boxes` `(batch, 100, 4)`，`x1, y1, x2, y2` 以畫面寬高的比例表示；`scores` `(batch, 100)`，網路認為該處是單位圖片中心的把握，由強到弱；`class_logits` `(batch, 100, 144)`，順序同標籤對照。最後一個偵測之後的列全為零。
+- **解碼**：去掉分數為 0 的列；把 `world` 不是畫面上那座村莊的類別 logit 設為負無限大，取 softmax，保留最佳類別與其機率 `p`；偵測的最終分數是 `score x p`，低於 0.3 的不是單位圖片。不需要 NMS：網路只保留分數高於周圍八格的格子，並丟掉與更強的框重疊超過一半（IoU 0.5）的框，所以一張圖片只會產生一列。框乘以畫面寬高即為像素座標。
+
+標籤對照的 `input` 與 `output` 區段也記載這些數字。
 
 ## 執行訓練
 

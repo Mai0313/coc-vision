@@ -6,7 +6,7 @@
 
 </div>
 
-为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 识别《部落冲突》战斗卡片的分类器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
+为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：战斗卡片分类器，以及在任何画面上找出单位图片的检测器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
 
 其他语言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -48,11 +48,13 @@ PyTorch wheel 通过互斥的 extra（`cu132` 与 `cpu`）选择，请按您的�
 ```text
 data/coc/
 ├── icons/19.32.4/   每个单位图标一张透明 PNG，由游戏文件绘出，以及列出每张图标的文件、村庄（world）、种类、名称与数据 id 的 manifest.json
-└── cardrec/
-    ├── cards.json   每张真实卡片：切自哪张战斗画面、位置框与村庄
-    ├── truth.json   卡片 id 对应单位英文名称，经人工确认
-    ├── cards/       真实卡片切图（112 x 153，切自 1600 x 900 的战斗画面）
-    └── frames/      那些战斗画面；其战场区域用来填合成卡片周围的背景
+├── cardrec/
+│   ├── cards.json   每张真实卡片：切自哪张战斗画面、位置框与村庄
+│   ├── truth.json   卡片 id 对应单位英文名称，经人工确认
+│   ├── cards/       真实卡片切图（112 x 153，切自 1600 x 900 的战斗画面）
+│   └── frames/      那些战斗画面；其战场区域用来填合成卡片周围的背景
+├── scout/day/       其他战斗画面，与 frames/ 分开；检测器的合成画面借用其战场区域
+└── icon_exams/      其他种类的标注画面，用来测试检测器（见下方）
 ```
 
 训练只需要 `icons/`；没有 `cardrec/` 时改用合成卡片测试，没有 `frames/` 时合成背景改为噪声。数据要放在别处时，每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次路径，或单次运行传 `paths.coc_data_dir=...`：
@@ -93,6 +95,53 @@ uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckp
 ### 使用模型
 
 ONNX 模型的输入是卡片切图（在 1600x900 战斗画面上以卡片中心左右各 56 px、y 735 到 888 切下），缩放到 128x176，以 RGB 除以 255 排成 `(batch, 3, 176, 128)`，输出每一类一个 logit。标签对照按输出顺序列出每一类的英文与中文名称、所属村庄（`world`）、游戏数据 id 与图标；取最高 logit 前，只保留画面上那座村庄的类别。
+
+## 单位图标检测器
+
+检测器的输入是整张画面，输出画面上每个单位图片的框，各附单位（与分类器相同的类别与标签对照）与分数，不论游戏把图片画在哪里、画多大：战斗卡片列、军队编辑的卡片与小图、已保存的军队、增援窗口、聊天请求。不必先把图片切出来。它是单阶段、无 anchor 的网络：ResNet18 特征金字塔在 8 x 8 px 的格子上预测每一格是图片中心的可能性、围住它的框与单位。
+
+训练只用合成画面。十张里有六张是战斗画面，按游戏的排法放一列 1 到 14 张合成卡片（卡片间距 120 到 127 px，部队、援军部队、攻城机器、英雄、法术之间留较宽的间隔，卡片列滚动超出画面边缘时卡片被切掉，最后一张后面有空格）。其余是菜单：窗口与面板上排着格状或互相重叠成列的单位小图，宽 44 到 200 px，带着那些画面会加的标记（数量、等级徽章、信息按钮、人口或费用栏），有些变灰或半透明，旁边还有不含单位的诱饵小图与小徽章，代替英雄装备与宠物，一律不框。两种画面的背景战场都取自 `scout/day/`。
+
+测试用训练从不使用的真实画面：`cardrec/frames/` 里 77 张标注好的战斗画面，是必须持续通过的门槛；以及 `icon_exams/` 里的画面，每个框都标记其图片样式，所以报告会分样式各自计分。
+
+```text
+data/coc/icon_exams/
+├── labels.json   每张画面：文件、画面种类、村庄，以及各个框（像素坐标、单位英文名称，或不计分的框为 null、样式）
+└── frames/       这些画面
+```
+
+### 训练
+
+```bash
+uv run --no-sync train experiment=unit_icons data.num_workers=24
+```
+
+训练速度同样取决于画面的绘制，所以在 CPU 有余裕时尽量多给加载进程。训练结束时会以最佳 checkpoint 在真实画面上测试，该次运行的输出目录会有 `detect_report.json` 与 `detect_review.png`。报告包含 IoU 0.5 的 mAP；找到且单位正确、找到但单位错误、漏掉的图片数；没有单位图片却框出的数量；按画面种类的同样数字，以及按图片样式的正确、错误、漏掉数；各单位的计数；以及每个错误所在的画面与框。检视图把错误最多的画面排最前，裁到其框的范围并画出每个框：绿色正确，红色单位错误（附正确单位），橙色该处没有单位，蓝色碰到画面左右边缘而该处没有标注的框（标注不含被画面切掉的卡片，所以另计而不算错误），洋红色漏掉的图片。
+
+### 评估与推理
+
+```bash
+uv run --no-sync evaluate data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+```
+
+`predict` 读取 `data.predict_dir` 里的每张 PNG、JPEG 或 WebP 画面（省略时读标注好的战斗画面），把每张画上框与单位名称后写到该次运行输出目录的 `predictions/` 下，并把所有框写成 `detections.json`：每张画面的名称、村庄、尺寸与检测结果（画面像素坐标的框、类别索引、key、英文名称与分数），由强到弱排列。画面的村庄取自画面旁的 `worlds.tsv`（不含扩展名的文件名、一个 tab、`day` 或 `night`）；没列出的画面当作 `data.default_world`，未设置时为 `day`。
+
+### 导出
+
+生成 `coc-unit-icons.onnx` 与其标签对照，并检查 ONNX Runtime 与 PyTorch 在每张真实画面上一致：
+
+```bash
+uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-unit-icons.onnx
+```
+
+### 使用检测器
+
+- **输入**：整张画面缩放到 1024x576（双线性，与 Pillow 的 `resize` 相同），以 RGB 除以 255 排成 `(batch, 3, 576, 1024)` 的 float32 张量。其他长宽比的画面直接拉伸到这个尺寸。
+- **输出**：`boxes` `(batch, 100, 4)`，`x1, y1, x2, y2` 以画面宽高的比例表示；`scores` `(batch, 100)`，网络认为该处是单位图片中心的把握，由强到弱；`class_logits` `(batch, 100, 144)`，顺序同标签对照。最后一个检测之后的行全为零。
+- **解码**：去掉分数为 0 的行；把 `world` 不是画面上那座村庄的类别 logit 设为负无穷大，取 softmax，保留最佳类别与其概率 `p`；检测的最终分数是 `score x p`，低于 0.3 的不是单位图片。不需要 NMS：网络只保留分数高于周围八格的格子，并丢掉与更强的框重叠超过一半（IoU 0.5）的框，所以一张图片只会产生一行。框乘以画面宽高即为像素坐标。
+
+标签对照的 `input` 与 `output` 区段也记载这些数字。
 
 ## 运行训练
 
