@@ -39,19 +39,29 @@ PyTorch wheel 透過互斥的 extra（`cu132` 與 `cpu`）選擇，請依您的�
 
 ## 戰鬥卡片分類器
 
-模型辨識一張戰鬥卡片是哪個單位，涵蓋兩座村莊：每個單位一類（遊戲版本 19.32.4 共 144 類），英雄與其技能圖示算同一類。訓練只用由單位圖示畫出的合成卡片，測試則用從真實戰鬥畫面切下、人工標註的卡片。圖示、真實卡片與戰鬥畫面都來自 ai_coc 專案的資料夾，絕不進入此倉庫；checkpoint、匯出的模型與由它們畫出的檢視圖也一樣。
+模型辨識一張戰鬥卡片是哪個單位，涵蓋兩座村莊：每個單位一類（遊戲版本 19.32.4 共 144 類），英雄與其技能圖示算同一類。訓練只用由單位圖示畫出的合成卡片，測試則用從真實戰鬥畫面切下、人工標註的卡片。這些資料是遊戲本身的美術，只留在自己的機器上，絕不進入此倉庫；checkpoint、匯出的模型與由它們畫出的檢視圖也一樣。
 
-### 指定資料路徑
+### 資料
 
-每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次 ai_coc 資料夾的位置：
+訓練與評估讀取 `data/coc/`（git 會忽略）：
+
+```text
+data/coc/
+├── icons/19.32.4/   每個單位圖示一張透明 PNG，由遊戲檔案繪出，以及列出每張圖示的檔案、村莊（world）、種類、名稱與資料 id 的 manifest.json
+└── cardrec/
+    ├── cards.json   每張真實卡片：切自哪張戰鬥畫面、位置框與村莊
+    ├── truth.json   卡片 id 對應單位英文名稱，經人工確認
+    ├── cards/       真實卡片切圖（112 x 153，切自 1600 x 900 的戰鬥畫面）
+    └── frames/      那些戰鬥畫面；其戰場區域用來填合成卡片周圍的背景
+```
+
+訓練只需要 `icons/`；沒有 `cardrec/` 時改用合成卡片測試，沒有 `frames/` 時合成背景改為雜訊。資料要放在別處時，每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次路徑，或單次執行傳 `paths.coc_data_dir=...`：
 
 ```yaml
 # @package _global_
 paths:
-  coc_data_dir: F:/Desktop/CoC-AI-Controller/data
+  coc_data_dir: D:/coc-data
 ```
-
-資料夾內有 `icons/19.32.4/`（圖示與其 `manifest.json`），測試另需 `cardrec/`（`cards.json`、`truth.json`、`cards/` 下的卡片與 `frames/` 下的戰鬥畫面）。單次執行也可以改在命令列傳 `paths.coc_data_dir=...`。
 
 ### 訓練
 
@@ -59,6 +69,8 @@ paths:
 uv sync --extra cu132 --extra onnx --all-groups
 uv run --no-sync train experiment=cards
 ```
+
+第一次執行會把 ResNet18 的 ImageNet 權重下載到 torch 的快取，需要連網一次。合成卡片由 `data.num_workers` 個行程在 CPU 上繪製，訓練速度取決於這一步，所以在 CPU 有餘裕時盡量給多：預設 8 適合多數機器，下方約十分鐘的那次訓練在 24 核 CPU 上用 `data.num_workers=16`。張數與等級用系統字型繪製：Windows 的 Impact、Arial Black、Arial Bold、Segoe UI Black，或多數 Linux 上的 DejaVu Sans Bold，都不存在時改用 Pillow 自帶字型。換成其他字型時，合成卡片會和訓練現有模型時的 Windows 版本略有不同。
 
 在 RTX 5090 上一次訓練約十分鐘，並記錄到 TensorBoard，可用 `uv run --no-sync tensorboard --logdir logs/train/runs` 即時觀看。訓練結束時會以最佳 checkpoint 在真實卡片上測試。該次執行的輸出目錄（`logs/train/runs/<time>/`）會有 checkpoint、`card_report.json`（整體與各單位的 top-1、top-3 準確率，以及混淆清單）與 `card_review.png`，後者列出真實類別機率最低的真實卡片（認錯的排最前）與模型對每張的前三名猜測。
 
