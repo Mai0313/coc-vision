@@ -1,9 +1,11 @@
 import os
+import json
 import random
 import struct
 from pathlib import Path
 from collections.abc import Iterator
 
+from PIL import Image, ImageDraw
 from hydra import compose, initialize
 import pytest
 from omegaconf import DictConfig, open_dict
@@ -221,4 +223,119 @@ def cfg_export(cfg_export_global: DictConfig, tmp_path: Path) -> Iterator[DictCo
 
     yield cfg
 
+    GlobalHydra.instance().clear()
+
+
+_FAKE_UNITS = [
+    # (world, kind, name, en, ability, data_id, size)
+    ("day", "troops", "Archer", "Archer", False, 4000001, (143, 166)),
+    ("day", "troops", "Balloon Squad", "Balloon Squad", False, 4000090, (166, 166)),
+    ("day", "troops", "Baby Dragon", "Baby Dragon", False, 4000023, (166, 166)),
+    ("day", "super_troops", "Super Archer", "Super Archer", False, 4000061, (166, 166)),
+    ("day", "spells", "Rage Spell", "Rage Spell", False, 26000002, (166, 167)),
+    ("day", "siege_machines", "Sky Wagon", "Sky Wagon", False, 4000140, (116, 181)),
+    ("day", "heroes", "Grand Warden", "Grand Warden", False, 28000002, (166, 220)),
+    ("day", "heroes", "Grand Warden", "Grand Warden", True, 28000002, (166, 220)),
+    ("day", "event", "Ice Wizard", "Ice Wizard", False, 4000040, (166, 166)),
+    ("night", "troops", "BB Baby Dragon", "Baby Dragon", False, 4000041, (166, 166)),
+    ("night", "heroes", "BB Battle Machine", "Battle Machine", False, 28000003, (166, 166)),
+]
+
+
+def _fake_icon(size: tuple[int, int], seed: int) -> Image.Image:
+    """Draw a transparent icon whose colours and shapes tell its unit apart."""
+    rng = random.Random(seed)  # noqa: S311
+    icon = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(icon)
+    w, h = size
+    for _ in range(4):
+        colour = (rng.randrange(256), rng.randrange(256), rng.randrange(256), 255)
+        x0, y0 = rng.randrange(w // 2), rng.randrange(h // 2)
+        draw.ellipse((x0, y0, x0 + w // 2, y0 + h // 2), fill=colour)
+    return icon
+
+
+@pytest.fixture(scope="session")
+def coc_data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Create a stand-in for the ai_coc data folder: icons with a manifest, and labelled cards."""
+    root = tmp_path_factory.mktemp("coc_data")
+    icons_dir = root / "icons" / "19.32.4"
+    manifest = []
+    for i, (world, kind, name, en, ability, data_id, size) in enumerate(_FAKE_UNITS):
+        file = f"{world}/{kind}/{name.replace(' ', '_')}{'_ability' if ability else ''}.png"
+        (icons_dir / file).parent.mkdir(parents=True, exist_ok=True)
+        _fake_icon(size, seed=i).save(icons_dir / file)
+        manifest.append({
+            "file": file,
+            "world": world,
+            "kind": kind,
+            "ability": ability,
+            "name": name,
+            "en": en,
+            "zh": f"zh-{en}",
+            "data_id": data_id,
+            "export": f"icon_{i}",
+        })
+    (icons_dir / "manifest.json").write_text(
+        json.dumps({"game_version": "19.32.4", "icons": manifest}), encoding="utf-8"
+    )
+
+    cards_dir = root / "cardrec"
+    (cards_dir / "cards").mkdir(parents=True)
+    (cards_dir / "frames").mkdir()
+    Image.new("RGB", (400, 300), (40, 90, 40)).save(cards_dir / "frames" / "frame.png")
+    records, truth = [], {}
+    labelled = [(m["file"], m["world"], m["en"]) for m in manifest]
+    for i, (file, world, en) in enumerate([*labelled, (manifest[0]["file"], "day", "Mystery")]):
+        card = f"frame-a1_{i}"
+        icon = Image.open(icons_dir / str(file)).resize((108, 108))
+        crop = Image.new("RGB", (112, 153), (70, 140, 210))
+        crop.paste(icon, (2, 40), icon)
+        crop.save(cards_dir / "cards" / f"{card}.png")
+        records.append({
+            "card": card,
+            "frame": "frame-a1",
+            "box": [0, 735, 112, 888],
+            "world": world,
+        })
+        truth[card] = en
+    records.append({
+        "card": "unlabelled",
+        "frame": "frame-a1",
+        "box": [0, 0, 1, 1],
+        "world": "day",
+    })
+    (cards_dir / "cards.json").write_text(json.dumps(records), encoding="utf-8")
+    (cards_dir / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def cfg_cards(tmp_path: Path, coc_data_dir: Path) -> Iterator[DictConfig]:
+    """Compose the card experiment on CPU with tiny sizes, reading the stand-in data folder."""
+    with initialize(config_path="../configs"):
+        cfg = compose(
+            config_name="train.yaml", return_hydra_config=True, overrides=["experiment=cards"]
+        )
+        with open_dict(cfg):
+            cfg.paths.root_dir = str(rootutils.find_root(indicator=".project-root"))
+            cfg.paths.coc_data_dir = str(coc_data_dir)
+            cfg.paths.output_dir = str(tmp_path)
+            cfg.paths.log_dir = str(tmp_path)
+            cfg.model.num_classes = 10
+            cfg.model.net.pretrained = False
+            cfg.data.image_size = [64, 48]
+            cfg.data.train_size = 40
+            cfg.data.val_per_class = 1
+            cfg.data.batch_size = 8
+            cfg.data.num_workers = 0
+            cfg.data.pin_memory = False
+            cfg.trainer.max_epochs = 1
+            cfg.trainer.accelerator = "cpu"
+            cfg.trainer.devices = 1
+            cfg.trainer.precision = 32
+            cfg.extras.print_config = False
+            cfg.extras.enforce_tags = False
+            cfg.logger = None
+    yield cfg
     GlobalHydra.instance().clear()

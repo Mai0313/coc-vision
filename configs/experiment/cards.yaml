@@ -1,0 +1,28 @@
+# @package _global_
+
+# to train the battle-card classifier on the GPU:
+# uv run --no-sync train experiment=cards
+
+defaults:
+  - override /data: cards
+  - override /model: cards
+  - override /callbacks: default
+  - override /trainer: gpu
+  # watch a run live with `uv run --no-sync tensorboard --logdir logs/train/runs`
+  - override /logger: [csv, tensorboard]
+
+tags: ["cards", "resnet18"]
+
+seed: 12345
+
+trainer:
+  min_epochs: 1
+  max_epochs: 10
+  precision: bf16-mixed
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "cards"
+  aim:
+    experiment: "cards"

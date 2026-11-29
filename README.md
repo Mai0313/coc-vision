@@ -37,6 +37,51 @@ PyTorch wheels are selected via mutually exclusive extras (`cu132` and `cpu`). C
 > [!WARNING]
 > Always pass `--no-sync` (or `--extra cu132` / `--extra cpu`) to `uv run`, or activate `.venv` first. Running plain `uv run` without an extra re-syncs `.venv` against PyPI defaults and removes the selected PyTorch wheel variant.
 
+## Battle-Card Classifier
+
+The model tells which unit a battle card shows, for both villages: one class per unit (144 for game version 19.32.4), a hero and its ability icon counting as one. It trains only on synthetic cards drawn from the unit icons and is tested on hand-labelled cards cut from real battle screens. The icons, the real cards and the battle screens come from the ai_coc project's data folder and never enter this repository; neither do checkpoints, exported models or the review sheets drawn from them.
+
+### Point at the data
+
+Tell Hydra where the ai_coc data folder is, once per machine, in `configs/local/default.yaml` (ignored by git):
+
+```yaml
+# @package _global_
+paths:
+  coc_data_dir: F:/Desktop/CoC-AI-Controller/data
+```
+
+The folder holds `icons/19.32.4/` (the icons and their `manifest.json`) and, for testing, `cardrec/` (`cards.json`, `truth.json`, the crops under `cards/` and the battle screens under `frames/`). A one-off run can pass `paths.coc_data_dir=...` on the command line instead.
+
+### Train
+
+```bash
+uv sync --extra cu132 --extra onnx --all-groups
+uv run --no-sync train experiment=cards
+```
+
+A run takes about ten minutes on an RTX 5090 and logs to TensorBoard; watch it with `uv run --no-sync tensorboard --logdir logs/train/runs`. Training ends by testing the best checkpoint on the real cards. The run's output directory (`logs/train/runs/<time>/`) then holds the checkpoints, `card_report.json` (top-1 and top-3 accuracy overall and per unit, and the confusions) and `card_review.png`, a sheet of the real cards with the lowest probability on their true unit (the wrong ones first) and the model's top three guesses for each.
+
+### Evaluate
+
+Write the same report and review sheet for any checkpoint:
+
+```bash
+uv run --no-sync evaluate data=cards model=cards trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+```
+
+### Export
+
+Write `coc-cards.onnx` and the label map `coc-cards.labels.json` beside it, and check that ONNX Runtime and PyTorch agree on every real card:
+
+```bash
+uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,176,128] output_path=/path/to/coc-cards.onnx
+```
+
+### Use the model
+
+The ONNX model takes card crops (the card's centre plus or minus 56 px, y 735 to 888 on a 1600x900 battle screen) resized to 128x176, as RGB divided by 255 in a `(batch, 3, 176, 128)` tensor, and returns one logit per class. The label map lists each class in output order with its English and Chinese name, village (`world`), game data ids and icons; keep only the classes of the village on screen before taking the highest logit.
+
 ## Training
 
 Run training with the `train` console entry point and override any Hydra config key on the command line:
