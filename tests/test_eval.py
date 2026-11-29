@@ -4,8 +4,8 @@ import pytest
 from omegaconf import DictConfig, open_dict
 from hydra.core.hydra_config import HydraConfig
 
-from lightning_hydra_template.eval import evaluate
-from lightning_hydra_template.train import train
+from coc_vision.eval import evaluate
+from coc_vision.train import train
 
 from tests.helpers.run_command import run_command
 
@@ -62,7 +62,7 @@ def test_eval_cli_subprocess(
     eval_dir = tmp_path / "eval_cli"
     run_command([
         "-m",
-        "lightning_hydra_template.eval",
+        "coc_vision.eval",
         f"ckpt_path={ckpt_path}",
         f"paths.data_dir={synthetic_mnist_dir}",
         "data.train_val_test_split=[128,32,32]",

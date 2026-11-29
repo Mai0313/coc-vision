@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import hydra
 from omegaconf import DictConfig
 
-from lightning_hydra_template.utils import pylogger
+from coc_vision.utils import pylogger
 
 if TYPE_CHECKING:
     from lightning import Callback

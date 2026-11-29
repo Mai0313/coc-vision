@@ -16,7 +16,7 @@ from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.callbacks import ModelSummary
 from lightning_utilities.core.rank_zero import rank_zero_only
 
-from lightning_hydra_template.utils import (
+from coc_vision.utils import (
     RankedLogger,
     extras,
     enforce_tags,
@@ -28,7 +28,7 @@ from lightning_hydra_template.utils import (
     log_hyperparameters,
     instantiate_callbacks,
 )
-from lightning_hydra_template.models.components.simple_dense_net import SimpleDenseNet
+from coc_vision.models.components.simple_dense_net import SimpleDenseNet
 
 
 def test_ranked_logger_formatting_and_rank_filtering(

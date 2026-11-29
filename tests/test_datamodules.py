@@ -3,7 +3,7 @@ from pathlib import Path
 import torch
 import pytest
 
-from lightning_hydra_template.data.mnist_datamodule import MNISTDataModule
+from coc_vision.data.mnist_datamodule import MNISTDataModule
 
 
 @pytest.mark.parametrize("batch_size", [16, 32])

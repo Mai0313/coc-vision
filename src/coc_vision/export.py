@@ -10,7 +10,7 @@ import hydra
 import torch
 from torch import nn
 
-from lightning_hydra_template.utils import RankedLogger, extras, task_wrapper, setup_project_root
+from coc_vision.utils import RankedLogger, extras, task_wrapper, setup_project_root
 
 if TYPE_CHECKING:
     from types import ModuleType

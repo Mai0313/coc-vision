@@ -12,7 +12,7 @@ import rich.syntax
 from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.utilities.rank_zero import rank_zero_only
 
-from lightning_hydra_template.utils import pylogger
+from coc_vision.utils import pylogger
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

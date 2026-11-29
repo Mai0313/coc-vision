@@ -1,23 +1,14 @@
 <div align="center" markdown="1">
 
-# Lightning Hydra Template
+# CoC Vision
 
-[![PyPI version](https://img.shields.io/pypi/v/lightning-hydra-template.svg)](https://pypi.org/project/lightning-hydra-template/) [![python](https://img.shields.io/badge/-Python_%7C_3.12%7C_3.13%7C_3.14-blue?logo=python&logoColor=white)](https://www.python.org/downloads/source/) [![uv](https://img.shields.io/badge/-uv_dependency_management-2C5F2D?logo=python&logoColor=white)](https://docs.astral.sh/uv/) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![ty](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json)](https://github.com/astral-sh/ty) [![Pydantic v2](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/pydantic/pydantic/main/docs/badge/v2.json)](https://docs.pydantic.dev/latest/contributing/#badges) [![tests](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/test.yml/badge.svg)](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/test.yml) [![code-quality](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/code-quality-check.yml/badge.svg)](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/code-quality-check.yml) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Mai0313/lightning-hydra-template) [![license](https://img.shields.io/badge/License-MIT-green.svg?labelColor=gray)](https://github.com/Mai0313/lightning-hydra-template/tree/main?tab=License-1-ov-file) [![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Mai0313/lightning-hydra-template/pulls) [![contributors](https://img.shields.io/github/contributors/Mai0313/lightning-hydra-template.svg)](https://github.com/Mai0313/lightning-hydra-template/graphs/contributors)
+[![PyPI version](https://img.shields.io/pypi/v/coc-vision.svg)](https://pypi.org/project/coc-vision/) [![python](https://img.shields.io/badge/-Python_%7C_3.12%7C_3.13%7C_3.14-blue?logo=python&logoColor=white)](https://www.python.org/downloads/source/) [![uv](https://img.shields.io/badge/-uv_dependency_management-2C5F2D?logo=python&logoColor=white)](https://docs.astral.sh/uv/) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![ty](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json)](https://github.com/astral-sh/ty) [![Pydantic v2](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/pydantic/pydantic/main/docs/badge/v2.json)](https://docs.pydantic.dev/latest/contributing/#badges) [![tests](https://github.com/Mai0313/coc-vision/actions/workflows/test.yml/badge.svg)](https://github.com/Mai0313/coc-vision/actions/workflows/test.yml) [![code-quality](https://github.com/Mai0313/coc-vision/actions/workflows/code-quality-check.yml/badge.svg)](https://github.com/Mai0313/coc-vision/actions/workflows/code-quality-check.yml) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Mai0313/coc-vision) [![license](https://img.shields.io/badge/License-MIT-green.svg?labelColor=gray)](https://github.com/Mai0313/coc-vision/tree/main?tab=License-1-ov-file) [![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Mai0313/coc-vision/pulls) [![contributors](https://img.shields.io/github/contributors/Mai0313/coc-vision.svg)](https://github.com/Mai0313/coc-vision/graphs/contributors)
 
 </div>
 
-A task-agnostic PyTorch Lightning + Hydra deep learning template managed with `uv`, combining the tooling and CI foundation of [Mai0313/repo_template](https://github.com/Mai0313/repo_template) with the training architecture and working MNIST example of [ashleve/lightning-hydra-template](https://github.com/ashleve/lightning-hydra-template).
-
-> [!IMPORTANT]
-> This is a template repository. Click [Use this template](https://github.com/Mai0313/lightning-hydra-template/generate) to create your own repository instead of developing directly here.
+A Clash of Clans battle-card classifier for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc), trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
 
 Other Languages: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
-
-## Starting a New Project
-
-1. Click [Use this template](https://github.com/Mai0313/lightning-hydra-template/generate) on GitHub (or clone this repository) to create your project repository.
-2. Rename the package and project identity across `pyproject.toml`, `src/lightning_hydra_template/`, `configs/` `_target_` paths, `mkdocs.yml`, READMEs, and workflows. See [AGENTS.md](https://github.com/Mai0313/lightning-hydra-template/blob/main/AGENTS.md) for the complete rename and initialization checklist.
-3. Replace the bundled MNIST example with your own `LightningDataModule`, `LightningModule`, and Hydra configs.
 
 ## Environment Setup (`uv`)
 
@@ -116,9 +107,9 @@ uv run --no-sync train -m hparams_search=mnist_optuna experiment=example
 
 New tasks such as object detection fit into the existing layout without restructuring:
 
-- **Data**: put custom `Dataset` classes and variable-size target `collate_fn` helpers under `src/lightning_hydra_template/data/components/`, wrapped by a `LightningDataModule` in `src/lightning_hydra_template/data/` (including `predict_dataloader` for `predict`).
+- **Data**: put custom `Dataset` classes and variable-size target `collate_fn` helpers under `src/coc_vision/data/components/`, wrapped by a `LightningDataModule` in `src/coc_vision/data/` (including `predict_dataloader` for `predict`).
 
-- **Models & export**: keep pure `nn.Module` backbones and heads in `src/lightning_hydra_template/models/components/` so `export` can trace them directly, and implement training, validation, `predict_step`, and metrics (such as `torchmetrics`'s `MeanAveragePrecision`) inside a `LightningModule` in `src/lightning_hydra_template/models/`.
+- **Models & export**: keep pure `nn.Module` backbones and heads in `src/coc_vision/models/components/` so `export` can trace them directly, and implement training, validation, `predict_step`, and metrics (such as `torchmetrics`'s `MeanAveragePrecision`) inside a `LightningModule` in `src/coc_vision/models/`.
 
 - **Configs**: add matching YAML files under `configs/data/`, `configs/model/`, and `configs/experiment/`.
 
@@ -130,10 +121,10 @@ New tasks such as object detection fit into the existing layout without restruct
 
 ## Contributing
 
-Development setup, testing, linting, documentation, CI, and release workflows are in [CONTRIBUTING.md](https://github.com/Mai0313/lightning-hydra-template/blob/main/.github/CONTRIBUTING.md).
+Development setup, testing, linting, documentation, CI, and release workflows are in [CONTRIBUTING.md](https://github.com/Mai0313/coc-vision/blob/main/.github/CONTRIBUTING.md).
 
 ## License & Attribution
 
-Licensed under the MIT License — see [LICENSE](https://github.com/Mai0313/lightning-hydra-template/blob/main/LICENSE).
+Licensed under the MIT License — see [LICENSE](https://github.com/Mai0313/coc-vision/blob/main/LICENSE).
 
 Training architecture, Hydra configuration layout, and the MNIST example are derived from [ashleve/lightning-hydra-template](https://github.com/ashleve/lightning-hydra-template) (`Copyright (c) 2021 ashleve`).

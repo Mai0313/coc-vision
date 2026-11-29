@@ -1,6 +1,6 @@
 # Contributing Guide
 
-Thank you for your interest in contributing to `lightning-hydra-template`. This document describes how to set up the development environment, the conventions used by the project, and the workflow expected for issues and pull requests.
+Thank you for your interest in contributing to `coc-vision`. This document describes how to set up the development environment, the conventions used by the project, and the workflow expected for issues and pull requests.
 
 ## Table of Contents
 
@@ -58,8 +58,8 @@ This project uses [`uv`](https://docs.astral.sh/uv/) for Python and dependency m
 make uv-install
 
 # Clone your fork
-git clone https://github.com/<your-username>/lightning-hydra-template.git
-cd lightning-hydra-template
+git clone https://github.com/<your-username>/coc-vision.git
+cd coc-vision
 
 # Install all dependency groups with CPU PyTorch wheels and ONNX export support (or use --extra cu132 on CUDA GPUs)
 uv sync --extra cpu --extra onnx --all-groups
@@ -220,7 +220,7 @@ Prefer clarity over cleverness, and avoid unrelated refactors in feature or fix 
 
 ## Security Reports
 
-Please **do not** report security vulnerabilities through public issues. Refer to the [security policy](https://github.com/Mai0313/lightning-hydra-template/security/policy) for the responsible disclosure process.
+Please **do not** report security vulnerabilities through public issues. Refer to the [security policy](https://github.com/Mai0313/coc-vision/security/policy) for the responsible disclosure process.
 
 ## Licensing
 
