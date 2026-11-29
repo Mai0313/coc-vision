@@ -39,19 +39,29 @@ PyTorch wheels are selected via mutually exclusive extras (`cu132` and `cpu`). C
 
 ## Battle-Card Classifier
 
-The model tells which unit a battle card shows, for both villages: one class per unit (144 for game version 19.32.4), a hero and its ability icon counting as one. It trains only on synthetic cards drawn from the unit icons and is tested on hand-labelled cards cut from real battle screens. The icons, the real cards and the battle screens come from the ai_coc project's data folder and never enter this repository; neither do checkpoints, exported models or the review sheets drawn from them.
+The model tells which unit a battle card shows, for both villages: one class per unit (144 for game version 19.32.4), a hero and its ability icon counting as one. It trains only on synthetic cards drawn from the unit icons and is tested on hand-labelled cards cut from real battle screens. That data is the game's own art, so it stays on your machine and never enters this repository; neither do checkpoints, exported models or the review sheets drawn from them.
 
-### Point at the data
+### The data
 
-Tell Hydra where the ai_coc data folder is, once per machine, in `configs/local/default.yaml` (ignored by git):
+Training and evaluation read `data/coc/` (ignored by git):
+
+```text
+data/coc/
+├── icons/19.32.4/   one transparent PNG per unit icon, rendered from the game's files, and manifest.json listing each icon's file, village (world), kind, names and data id
+└── cardrec/
+    ├── cards.json   each real card: the battle screen it was cut from, its box and its village
+    ├── truth.json   card id to the unit's English name, checked by hand
+    ├── cards/       the real card crops (112 x 153, cut from 1600 x 900 battle screens)
+    └── frames/      those battle screens; their battlefield fills the background around synthetic cards
+```
+
+Training needs only `icons/`; without `cardrec/` the model is tested on synthetic cards, and without `frames/` synthetic backgrounds are noise. To keep the data elsewhere, set the path once per machine in `configs/local/default.yaml` (ignored by git), or pass `paths.coc_data_dir=...` for one run:
 
 ```yaml
 # @package _global_
 paths:
-  coc_data_dir: F:/Desktop/CoC-AI-Controller/data
+  coc_data_dir: D:/coc-data
 ```
-
-The folder holds `icons/19.32.4/` (the icons and their `manifest.json`) and, for testing, `cardrec/` (`cards.json`, `truth.json`, the crops under `cards/` and the battle screens under `frames/`). A one-off run can pass `paths.coc_data_dir=...` on the command line instead.
 
 ### Train
 
@@ -59,6 +69,8 @@ The folder holds `icons/19.32.4/` (the icons and their `manifest.json`) and, for
 uv sync --extra cu132 --extra onnx --all-groups
 uv run --no-sync train experiment=cards
 ```
+
+The first run downloads the ResNet18 ImageNet weights into torch's cache, so it needs the network once. Synthetic cards are drawn on the CPU by `data.num_workers` processes and that drawing sets the pace, so give it as many as the CPU can spare: the default 8 suits most machines, and the ten-minute run below used `data.num_workers=16` on a 24-core CPU. Counts and levels are drawn with system fonts: Impact, Arial Black, Arial Bold and Segoe UI Black from Windows, or DejaVu Sans Bold on most Linux systems, with Pillow's own font when none of them exists. Other fonts make the synthetic cards look a little different from the Windows ones the published model was trained on.
 
 A run takes about ten minutes on an RTX 5090 and logs to TensorBoard; watch it with `uv run --no-sync tensorboard --logdir logs/train/runs`. Training ends by testing the best checkpoint on the real cards. The run's output directory (`logs/train/runs/<time>/`) then holds the checkpoints, `card_report.json` (top-1 and top-3 accuracy overall and per unit, and the confusions) and `card_review.png`, a sheet of the real cards with the lowest probability on their true unit (the wrong ones first) and the model's top three guesses for each.
 

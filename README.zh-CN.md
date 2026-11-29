@@ -39,19 +39,29 @@ PyTorch wheel 通过互斥的 extra（`cu132` 与 `cpu`）选择，请按您的�
 
 ## 战斗卡片分类器
 
-模型识别一张战斗卡片是哪个单位，覆盖两座村庄：每个单位一类（游戏版本 19.32.4 共 144 类），英雄与其技能图标算同一类。训练只用由单位图标画出的合成卡片，测试则用从真实战斗画面切下、人工标注的卡片。图标、真实卡片与战斗画面都来自 ai_coc 项目的数据文件夹，绝不进入此仓库；checkpoint、导出的模型与由它们画出的检视图也一样。
+模型识别一张战斗卡片是哪个单位，覆盖两座村庄：每个单位一类（游戏版本 19.32.4 共 144 类），英雄与其技能图标算同一类。训练只用由单位图标画出的合成卡片，测试则用从真实战斗画面切下、人工标注的卡片。这些数据是游戏本身的美术，只留在自己的机器上，绝不进入此仓库；checkpoint、导出的模型与由它们画出的检视图也一样。
 
-### 指定数据路径
+### 数据
 
-每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次 ai_coc 数据文件夹的位置：
+训练与评估读取 `data/coc/`（git 会忽略）：
+
+```text
+data/coc/
+├── icons/19.32.4/   每个单位图标一张透明 PNG，由游戏文件绘出，以及列出每张图标的文件、村庄（world）、种类、名称与数据 id 的 manifest.json
+└── cardrec/
+    ├── cards.json   每张真实卡片：切自哪张战斗画面、位置框与村庄
+    ├── truth.json   卡片 id 对应单位英文名称，经人工确认
+    ├── cards/       真实卡片切图（112 x 153，切自 1600 x 900 的战斗画面）
+    └── frames/      那些战斗画面；其战场区域用来填合成卡片周围的背景
+```
+
+训练只需要 `icons/`；没有 `cardrec/` 时改用合成卡片测试，没有 `frames/` 时合成背景改为噪声。数据要放在别处时，每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次路径，或单次运行传 `paths.coc_data_dir=...`：
 
 ```yaml
 # @package _global_
 paths:
-  coc_data_dir: F:/Desktop/CoC-AI-Controller/data
+  coc_data_dir: D:/coc-data
 ```
-
-文件夹内有 `icons/19.32.4/`（图标与其 `manifest.json`），测试另需 `cardrec/`（`cards.json`、`truth.json`、`cards/` 下的卡片与 `frames/` 下的战斗画面）。单次运行也可以改在命令行传 `paths.coc_data_dir=...`。
 
 ### 训练
 
@@ -59,6 +69,8 @@ paths:
 uv sync --extra cu132 --extra onnx --all-groups
 uv run --no-sync train experiment=cards
 ```
+
+第一次运行会把 ResNet18 的 ImageNet 权重下载到 torch 的缓存，需要联网一次。合成卡片由 `data.num_workers` 个进程在 CPU 上绘制，训练速度取决于这一步，所以在 CPU 有余裕时尽量给多：默认 8 适合多数机器，下方约十分钟的那次训练在 24 核 CPU 上用 `data.num_workers=16`。张数与等级用系统字体绘制：Windows 的 Impact、Arial Black、Arial Bold、Segoe UI Black，或多数 Linux 上的 DejaVu Sans Bold，都不存在时改用 Pillow 自带字体。换成其他字体时，合成卡片会和训练现有模型时的 Windows 版本略有不同。
 
 在 RTX 5090 上一次训练约十分钟，并记录到 TensorBoard，可用 `uv run --no-sync tensorboard --logdir logs/train/runs` 实时观看。训练结束时会以最佳 checkpoint 在真实卡片上测试。该次运行的输出目录（`logs/train/runs/<time>/`）会有 checkpoint、`card_report.json`（整体与各单位的 top-1、top-3 准确率，以及混淆清单）与 `card_review.png`，后者列出真实类别概率最低的真实卡片（认错的排最前）与模型对每张的前三名猜测。
 

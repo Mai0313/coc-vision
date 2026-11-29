@@ -4,7 +4,7 @@ CoC Vision trains a classifier for Clash of Clans battle cards with PyTorch Ligh
 
 ## Game data stays out of git
 
-The unit icons, real battle cards and battle frames are the game's own art and screens, produced by the ai_coc project and read from the path that Hydra's `paths` config points at (overridden per machine in `configs/local/`). Never commit them, any picture rendered from them (synthetic samples, review sheets), trained checkpoints or exported ONNX models. Tests build their own fake icons and cards in a temporary directory and never read the real data folder.
+The unit icons, real battle cards and battle frames are the game's own art and screens. They live in `data/coc/` (git-ignored), the path Hydra's `paths.coc_data_dir` points at, which `configs/local/` can override per machine. Never commit them, any picture rendered from them (synthetic samples, review sheets), trained checkpoints or exported ONNX models. Tests build their own fake icons and cards in a temporary directory and never read the real data folder.
 
 ## Deliberate template settings
 

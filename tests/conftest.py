@@ -257,7 +257,7 @@ def _fake_icon(size: tuple[int, int], seed: int) -> Image.Image:
 
 @pytest.fixture(scope="session")
 def coc_data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Create a stand-in for the ai_coc data folder: icons with a manifest, and labelled cards."""
+    """Create a stand-in for the card data folder: icons with a manifest, and labelled cards."""
     root = tmp_path_factory.mktemp("coc_data")
     icons_dir = root / "icons" / "19.32.4"
     manifest = []

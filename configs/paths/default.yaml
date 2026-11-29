@@ -17,6 +17,6 @@ output_dir: ${hydra:runtime.output_dir}
 # path to working directory
 work_dir: ${hydra:runtime.cwd}
 
-# path to the ai_coc data folder holding `icons/` and `cardrec/`; point it at your copy in
-# `configs/local/default.yaml` (see README) or on the command line with `paths.coc_data_dir=...`
+# path to the card data holding `icons/` and `cardrec/` (see README); kept out of git, overridable in
+# `configs/local/default.yaml` or on the command line with `paths.coc_data_dir=...`
 coc_data_dir: ${paths.data_dir}/coc/

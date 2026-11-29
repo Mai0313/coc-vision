@@ -17,7 +17,7 @@ from coc_vision.data.components.card_datasets import RealCards, SyntheticCards
 class CardDataModule(LightningDataModule):
     """Synthetic battle cards for training and validation, real battle cards for testing.
 
-    Training and validation draw cards on the fly from the unit icons that ai_coc exports; testing reads the hand-labelled real cards when `cards_dir` holds them and falls back to the synthetic validation set otherwise.
+    Training and validation draw cards on the fly from the unit icons rendered from the game's files; testing reads the hand-labelled real cards when `cards_dir` holds them and falls back to the synthetic validation set otherwise.
 
     Args:
         icons_dir: Directory with the icons' `manifest.json`.
