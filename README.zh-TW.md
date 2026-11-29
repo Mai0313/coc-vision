@@ -37,6 +37,51 @@ PyTorch wheel 透過互斥的 extra（`cu132` 與 `cpu`）選擇，請依您的�
 > [!WARNING]
 > 使用 `uv run` 時務必加上 `--no-sync`（或 `--extra cu132` / `--extra cpu`），或先啟用 `.venv`。直接執行不帶 extra 的 `uv run` 會重新將 `.venv` 同步回 PyPI 預設套件，覆蓋已安裝的 PyTorch 版本。
 
+## 戰鬥卡片分類器
+
+模型辨識一張戰鬥卡片是哪個單位，涵蓋兩座村莊：每個單位一類（遊戲版本 19.32.4 共 144 類），英雄與其技能圖示算同一類。訓練只用由單位圖示畫出的合成卡片，測試則用從真實戰鬥畫面切下、人工標註的卡片。圖示、真實卡片與戰鬥畫面都來自 ai_coc 專案的資料夾，絕不進入此倉庫；checkpoint、匯出的模型與由它們畫出的檢視圖也一樣。
+
+### 指定資料路徑
+
+每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次 ai_coc 資料夾的位置：
+
+```yaml
+# @package _global_
+paths:
+  coc_data_dir: F:/Desktop/CoC-AI-Controller/data
+```
+
+資料夾內有 `icons/19.32.4/`（圖示與其 `manifest.json`），測試另需 `cardrec/`（`cards.json`、`truth.json`、`cards/` 下的卡片與 `frames/` 下的戰鬥畫面）。單次執行也可以改在命令列傳 `paths.coc_data_dir=...`。
+
+### 訓練
+
+```bash
+uv sync --extra cu132 --extra onnx --all-groups
+uv run --no-sync train experiment=cards
+```
+
+在 RTX 5090 上一次訓練約十分鐘，並記錄到 TensorBoard，可用 `uv run --no-sync tensorboard --logdir logs/train/runs` 即時觀看。訓練結束時會以最佳 checkpoint 在真實卡片上測試。該次執行的輸出目錄（`logs/train/runs/<time>/`）會有 checkpoint、`card_report.json`（整體與各單位的 top-1、top-3 準確率，以及混淆清單）與 `card_review.png`，後者列出真實類別機率最低的真實卡片（認錯的排最前）與模型對每張的前三名猜測。
+
+### 評估
+
+對任一 checkpoint 產生同樣的報告與檢視圖：
+
+```bash
+uv run --no-sync evaluate data=cards model=cards trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+```
+
+### 匯出
+
+產生 `coc-cards.onnx` 與旁邊的標籤對照 `coc-cards.labels.json`，並檢查 ONNX Runtime 與 PyTorch 在每張真實卡片上的答案一致：
+
+```bash
+uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,176,128] output_path=/path/to/coc-cards.onnx
+```
+
+### 使用模型
+
+ONNX 模型的輸入是卡片切圖（在 1600x900 戰鬥畫面上以卡片中心左右各 56 px、y 735 到 888 切下），縮放到 128x176，以 RGB 除以 255 排成 `(batch, 3, 176, 128)`，輸出每一類一個 logit。標籤對照依輸出順序列出每一類的英文與中文名稱、所屬村莊（`world`）、遊戲資料 id 與圖示；取最高 logit 前，只保留畫面上那座村莊的類別。
+
 ## 執行訓練
 
 透過 `train` 指令啟動訓練，並可在命令列覆寫任何 Hydra 設定值：

@@ -224,3 +224,4 @@ multirun/
 configs/local/*
 !configs/local/.gitkeep
 TODO.md
+*.onnx
