@@ -9,6 +9,8 @@
 defaults:
   - _self_
   - model: mnist
+  # optional datamodule whose test set replaces the random inputs of the parity check
+  - data: null
   - paths: default
   - extras: default
   - hydra: default

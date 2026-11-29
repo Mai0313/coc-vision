@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from typing import TYPE_CHECKING, Any
 from pathlib import Path
@@ -14,8 +15,9 @@ from coc_vision.utils import RankedLogger, extras, task_wrapper, setup_project_r
 
 if TYPE_CHECKING:
     from types import ModuleType
+    from collections.abc import Iterable
 
-    from lightning import LightningModule
+    from lightning import LightningModule, LightningDataModule
     from omegaconf import DictConfig
 
 _PROJECT_ROOT = setup_project_root(__file__)
@@ -49,22 +51,23 @@ def _import_onnx() -> ModuleType:
 def _verify_onnx_model(
     export_module: nn.Module,
     output_path: Path,
-    test_inputs: list[torch.Tensor],
+    test_inputs: Iterable[torch.Tensor],
     input_name: str,
     atol: float,
-) -> float | None:
+) -> dict[str, float] | None:
     """Verify numerical parity between PyTorch and ONNX Runtime outputs.
 
     Args:
         export_module: Exported PyTorch module in eval mode.
         output_path: Path to the exported `.onnx` file.
-        test_inputs: List of input tensors to compare across PyTorch and ONNX Runtime.
+        test_inputs: Input tensors to compare across PyTorch and ONNX Runtime.
         input_name: Name of the ONNX input tensor.
         atol: Maximum allowed absolute difference between PyTorch and ONNX Runtime outputs.
 
     Returns:
-        The maximum absolute difference across checked inputs, or `None` if `onnxruntime` is
-        not installed.
+        `max_abs_diff` across checked inputs, the number of `samples` checked and, for
+        `(batch, classes)` outputs, the share of samples whose `argmax` agrees
+        (`argmax_agreement`); `None` if `onnxruntime` is not installed.
 
     Raises:
         ValueError: If `max_abs_diff` exceeds `atol`.
@@ -78,6 +81,7 @@ def _verify_onnx_model(
     session = ort.InferenceSession(str(output_path), providers=["CPUExecutionProvider"])
 
     max_abs_diff = 0.0
+    samples = agree = 0
     for test_input in test_inputs:
         with torch.no_grad():
             torch_output = export_module(test_input).detach().cpu()
@@ -94,9 +98,15 @@ def _verify_onnx_model(
             )
             raise ValueError(msg)
         max_abs_diff = max(max_abs_diff, diff)
+        samples += int(torch_output.shape[0]) if torch_output.ndim else 1
+        if torch_output.ndim == 2:
+            agree += int((torch_output.argmax(dim=1) == ort_output.argmax(dim=1)).sum())
 
-    log.info(f"ONNX numerical verification passed (max_abs_diff={max_abs_diff:.6e})")
-    return max_abs_diff
+    result = {"max_abs_diff": max_abs_diff, "samples": float(samples)}
+    if agree:
+        result["argmax_agreement"] = agree / samples
+    log.info(f"ONNX numerical verification passed ({result})")
+    return result
 
 
 @task_wrapper
@@ -164,12 +174,30 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     onnx.checker.check_model(str(output_path))
     log.info(f"Validated ONNX model at <{output_path}>")
 
-    max_abs_diff: float | None = None
+    labels_path: Path | None = None
+    if checkpoint.get("labels") is not None:
+        labels_path = output_path.with_suffix(".labels.json")
+        labels_path.write_text(
+            json.dumps(checkpoint["labels"], ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        log.info(f"Wrote the label map to <{labels_path}>")
+
+    verification: dict[str, float] | None = None
     if cfg.get("verify", True):
-        test_inputs = [dummy_input]
-        if dynamic_batch and dummy_input.ndim > 0:
-            test_inputs.append(torch.randn(2, *dummy_input.shape[1:]))
-        max_abs_diff = _verify_onnx_model(
+        test_inputs: Iterable[torch.Tensor]
+        if cfg.get("data"):
+            log.info(f"Verifying on the test set of <{cfg.data['_target_']}>")
+            datamodule: LightningDataModule = hydra.utils.instantiate(cfg.data)
+            datamodule.setup("test")
+            test_inputs = (
+                batch[0] if isinstance(batch, list | tuple) else batch
+                for batch in datamodule.test_dataloader()
+            )
+        else:
+            test_inputs = [dummy_input]
+            if dynamic_batch and dummy_input.ndim > 0:
+                test_inputs.append(torch.randn(2, *dummy_input.shape[1:]))
+        verification = _verify_onnx_model(
             export_module=export_module,
             output_path=output_path,
             test_inputs=test_inputs,
@@ -182,8 +210,9 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
         "model": model,
         "export_module": export_module,
         "output_path": str(output_path),
+        "labels_path": str(labels_path) if labels_path else None,
     }
-    metric_dict: dict[str, Any] = {"max_abs_diff": max_abs_diff}
+    metric_dict: dict[str, Any] = {"max_abs_diff": None, **(verification or {})}
 
     return metric_dict, object_dict
 
