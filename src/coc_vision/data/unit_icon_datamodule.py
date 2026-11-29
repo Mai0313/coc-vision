@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+from pathlib import Path
+from collections.abc import Sequence
+
+from lightning import LightningDataModule
+from torch.utils.data import Dataset, DataLoader, ConcatDataset
+
+from coc_vision.data.components.synth import SynthConfig
+from coc_vision.data.components.units import Unit, load_units
+from coc_vision.data.components.screen_synth import SCREEN_H, SCREEN_W, ScreenConfig
+from coc_vision.data.components.unit_icon_datasets import (
+    ScreenFolder,
+    BattleScreens,
+    LabelledScreens,
+    SyntheticScreens,
+    collate_screens,
+)
+
+
+def _plain(values: dict[str, Any] | None) -> dict[str, Any]:
+    # Plain types before they are saved: a checkpoint holding OmegaConf containers does not load
+    # with `weights_only=True`.
+    return {
+        str(k): tuple(v) if isinstance(v, Sequence) and not isinstance(v, str) else v
+        for k, v in (values or {}).items()
+    }
+
+
+class UnitIconDataModule(LightningDataModule):
+    """Synthetic screens with unit pictures for training and validation, real labelled screens for testing.
+
+    Training and validation draw whole screens with synthetic unit pictures (a battle card row, or tiles on menus) over real battlefield. Testing reads the real battle screens whose cards were labelled by hand (`battle_dir`) and the real screens of other kinds whose unit pictures were boxed by hand (`exams_dir`), whichever exist, and falls back to the synthetic validation set when neither does. Prediction reads every screen in `predict_dir`.
+
+    Args:
+        icons_dir: Directory with the icons' `manifest.json`.
+        battle_dir: Directory with the labelled battle screens (`cards.json`, `truth.json`, `frames/`), or `None`.
+        exams_dir: Directory with other labelled screens (`labels.json`, `frames/`), or `None`.
+        backgrounds_dir: Directory whose PNG screens lend their battlefield to the synthetic ones, or `None` for noise. Keep the test screens out of it.
+        background_box: `(left, top, right, bottom)` cut from each background screen before use; keep every unit picture out of it.
+        max_backgrounds: Most background pictures loaded.
+        fonts: Font files or names for counts and levels; Pillow's own font when none load.
+        image_size: Network input `(height, width)`.
+        train_size: Synthetic screens per training epoch.
+        val_size: Synthetic validation screens.
+        batch_size: Total batch size across all devices.
+        num_workers: Number of subprocesses for data loading.
+        pin_memory: Whether to pin memory in data loaders.
+        synth: Overrides of the card renderer's probabilities (`SynthConfig` fields).
+        screen: Overrides of the screen layout's probabilities (`ScreenConfig` fields).
+        seed: Seed of the fixed validation set.
+        predict_dir: Directory of screens to predict on, or `None` for the test set.
+        default_world: Village of the prediction screens its `worlds.tsv` does not name.
+    """
+
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        icons_dir: str,
+        battle_dir: str | None = None,
+        exams_dir: str | None = None,
+        backgrounds_dir: str | None = None,
+        background_box: Sequence[int] | None = None,
+        max_backgrounds: int = 64,
+        fonts: Sequence[str] = (),
+        image_size: Sequence[int] = (576, 1024),
+        train_size: int = 16384,
+        val_size: int = 512,
+        batch_size: int = 32,
+        num_workers: int = 0,
+        pin_memory: bool = False,
+        synth: dict[str, Any] | None = None,
+        screen: dict[str, Any] | None = None,
+        seed: int = 0,
+        predict_dir: str | None = None,
+        default_world: str = "day",
+    ) -> None:
+        super().__init__()
+        background_box = tuple(int(v) for v in background_box) if background_box else None
+        fonts = tuple(str(f) for f in fonts)
+        image_size = (int(image_size[0]), int(image_size[1]))
+        synth, screen = _plain(synth), _plain(screen)
+        self.save_hyperparameters(logger=False)
+        self.icons_dir = Path(icons_dir)
+        self.battle_dir = Path(battle_dir) if battle_dir else None
+        self.exams_dir = Path(exams_dir) if exams_dir else None
+        self.backgrounds_dir = Path(backgrounds_dir) if backgrounds_dir else None
+        self.background_box = background_box
+        self.max_backgrounds = max_backgrounds
+        self.fonts = fonts
+        self.image_size = image_size
+        self.train_size = train_size
+        self.val_size = val_size
+        self.batch_size = batch_size
+        self.num_workers = num_workers
+        self.pin_memory = pin_memory
+        self.synth = SynthConfig(**synth)
+        self.screen = ScreenConfig(**screen)
+        self.seed = seed
+        self.predict_dir = Path(predict_dir) if predict_dir else None
+        self.default_world = default_world
+        self.batch_size_per_device = batch_size
+        self.units: list[Unit] = load_units(self.icons_dir)
+        self.data_train: Dataset[Any] | None = None
+        self.data_val: Dataset[Any] | None = None
+        self.data_test: Dataset[Any] | None = None
+        self.data_predict: Dataset[Any] | None = None
+
+    @property
+    def num_classes(self) -> int:
+        """Return the number of unit classes."""
+        return len(self.units)
+
+    @property
+    def labels(self) -> dict[str, Any]:
+        """Return the label map that travels with the model.
+
+        Returns:
+            The game version, the input the network expects, and one entry per class.
+        """
+        manifest = json.loads((self.icons_dir / "manifest.json").read_text(encoding="utf-8"))
+        return {
+            "game_version": manifest.get("game_version"),
+            "input": {
+                "layout": "NCHW",
+                "channels": "RGB",
+                "range": [0.0, 1.0],
+                "height": self.image_size[0],
+                "width": self.image_size[1],
+                "frame": {"width": SCREEN_W, "height": SCREEN_H},
+            },
+            "classes": [u.to_dict() for u in self.units],
+        }
+
+    def _synthetic(self, length: int, seed: int | None) -> SyntheticScreens:
+        backgrounds: list[Path] = []
+        if self.backgrounds_dir is not None and self.backgrounds_dir.is_dir():
+            backgrounds = sorted(self.backgrounds_dir.glob("*.png"))[: self.max_backgrounds]
+        return SyntheticScreens(
+            self.units,
+            self.icons_dir,
+            length=length,
+            image_size=self.image_size,
+            backgrounds=backgrounds,
+            background_box=self.background_box,
+            fonts=self.fonts,
+            synth=self.synth,
+            screen=self.screen,
+            seed=seed,
+            augment=seed is None,
+        )
+
+    def setup(self, stage: str | None = None) -> None:
+        """Build the synthetic sets, the real test set when available, and the prediction set.
+
+        Args:
+            stage: Lightning stage (`"fit"`, `"validate"`, `"test"`, or `"predict"`).
+
+        Raises:
+            RuntimeError: If `batch_size` is not divisible by `trainer.world_size`.
+        """
+        if self.trainer is not None:
+            if self.batch_size % self.trainer.world_size != 0:
+                msg = (
+                    f"Batch size ({self.batch_size}) is not divisible by "
+                    f"the number of devices ({self.trainer.world_size})."
+                )
+                raise RuntimeError(msg)
+            self.batch_size_per_device = self.batch_size // self.trainer.world_size
+        if self.data_train is None:
+            self.data_train = self._synthetic(self.train_size, seed=None)
+            self.data_val = self._synthetic(self.val_size, seed=self.seed)
+            exams: list[Dataset[Any]] = []
+            if self.battle_dir is not None and (self.battle_dir / "truth.json").is_file():
+                exams.append(BattleScreens(self.battle_dir, self.units, self.image_size))
+            if self.exams_dir is not None and (self.exams_dir / "labels.json").is_file():
+                exams.append(LabelledScreens(self.exams_dir, self.units, self.image_size))
+            self.data_test = ConcatDataset(exams) if exams else self.data_val
+        # Only prediction reads `predict_dir`, so a machine without it can still train and test.
+        if stage == "predict" and self.data_predict is None:
+            self.data_predict = (
+                ScreenFolder(self.predict_dir, self.image_size, self.default_world)
+                if self.predict_dir is not None
+                else self.data_test
+            )
+
+    def _loader(self, dataset: Dataset[Any] | None, name: str, shuffle: bool) -> DataLoader[Any]:
+        if dataset is None:
+            msg = f"UnitIconDataModule.setup() must be called before {name}()."
+            raise RuntimeError(msg)
+        return DataLoader(
+            dataset=dataset,
+            batch_size=self.batch_size_per_device,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory,
+            persistent_workers=self.num_workers > 0,
+            shuffle=shuffle,
+            collate_fn=collate_screens,
+        )
+
+    def train_dataloader(self) -> DataLoader[Any]:
+        """Create and return the training dataloader.
+
+        Returns:
+            The training `DataLoader`.
+        """
+        return self._loader(self.data_train, "train_dataloader", shuffle=True)
+
+    def val_dataloader(self) -> DataLoader[Any]:
+        """Create and return the validation dataloader.
+
+        Returns:
+            The validation `DataLoader`.
+        """
+        return self._loader(self.data_val, "val_dataloader", shuffle=False)
+
+    def test_dataloader(self) -> DataLoader[Any]:
+        """Create and return the test dataloader: the labelled real screens when available.
+
+        Returns:
+            The test `DataLoader`.
+        """
+        return self._loader(self.data_test, "test_dataloader", shuffle=False)
+
+    def predict_dataloader(self) -> DataLoader[Any]:
+        """Create and return the prediction dataloader.
+
+        Returns:
+            The prediction `DataLoader`.
+        """
+        return self._loader(self.data_predict, "predict_dataloader", shuffle=False)

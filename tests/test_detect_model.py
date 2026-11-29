@@ -1,0 +1,121 @@
+from typing import Any
+
+import torch
+import pytest
+
+from coc_vision.models.detect_module import DetectLitModule
+from coc_vision.models.components.detect_net import DetectNet
+
+_LABELS = {
+    "classes": [
+        {"index": 0, "key": "day/Archer", "en": "Archer", "world": "day"},
+        {"index": 1, "key": "day/Baby Dragon", "en": "Baby Dragon", "world": "day"},
+        {"index": 2, "key": "night/BB Baby Dragon", "en": "Baby Dragon", "world": "night"},
+    ]
+}
+
+
+def _net(max_detections: int = 100, min_score: float = 0.05) -> DetectNet:
+    return DetectNet(
+        num_classes=3, pretrained=False, max_detections=max_detections, min_score=min_score
+    ).eval()
+
+
+def test_decode_reads_the_box_and_classes_at_each_peak() -> None:
+    """A heatmap peak becomes a detection with the box its cell predicts and its cell's logits."""
+    net = _net(max_detections=5, min_score=0.05)
+    heat = torch.full((1, 1, 8, 12), -10.0)
+    heat[0, 0, 2, 3] = 5.0
+    heat[0, 0, 2, 4] = 4.0  # beside a stronger cell, so not a peak
+    box = torch.zeros(1, 4, 8, 12)
+    box[0, :, 2, 3] = torch.tensor([8.0, 16.0, 24.0, 32.0])
+    cls = torch.zeros(1, 3, 8, 12)
+    cls[0, 1, 2, 3] = 7.0
+    boxes, scores, logits = net.decode((heat, box, cls), height=64, width=96)
+    assert boxes.shape == (1, 5, 4)
+    # The cell's centre is (3.5 x 8, 2.5 x 8) = (28, 20) in a 96 x 64 input.
+    assert boxes[0, 0].tolist() == pytest.approx([20 / 96, 4 / 64, 52 / 96, 52 / 64])
+    assert scores[0, 0].item() == pytest.approx(torch.sigmoid(torch.tensor(5.0)).item())
+    assert logits[0, 0].argmax().item() == 1
+    # Every other row scores under min_score and is all zero.
+    assert not scores[0, 1:].any()
+    assert not boxes[0, 1:].any()
+    assert not logits[0, 1:].any()
+
+
+def test_decode_drops_a_box_that_overlaps_a_stronger_one() -> None:
+    """Two peaks boxing the same object yield one detection; a peak elsewhere keeps its own."""
+    net = _net(max_detections=5, min_score=0.05)
+    heat = torch.full((1, 1, 8, 12), -10.0)
+    box = torch.zeros(1, 4, 8, 12)
+    # Cells (2, 3) and (2, 5), centred at x 28 and 44, both box x 8 to 56 and y 4 to 36.
+    heat[0, 0, 2, 3], box[0, :, 2, 3] = 5.0, torch.tensor([20.0, 16.0, 28.0, 16.0])
+    heat[0, 0, 2, 5], box[0, :, 2, 5] = 4.0, torch.tensor([36.0, 16.0, 12.0, 16.0])
+    heat[0, 0, 6, 10], box[0, :, 6, 10] = 3.0, torch.tensor([8.0, 8.0, 8.0, 8.0])
+    _, scores, _ = net.decode((heat, box, torch.zeros(1, 3, 8, 12)), height=64, width=96)
+    expected = [torch.sigmoid(torch.tensor(v)).item() for v in (5.0, 0.0, 3.0)]
+    assert scores[0, :3].tolist() == pytest.approx([expected[0], 0.0, expected[2]])
+
+
+def test_forward_returns_a_fixed_number_of_detections() -> None:
+    """The network maps a batch of images to boxes in [0, 1], scores and per-class logits."""
+    net = _net(max_detections=7, min_score=0.0)
+    with torch.no_grad():
+        boxes, scores, logits = net(torch.rand(2, 3, 64, 96))
+    assert boxes.shape == (2, 7, 4)
+    assert scores.shape == (2, 7)
+    assert logits.shape == (2, 7, 3)
+    assert ((boxes >= 0) & (boxes <= 1)).all()
+    assert (scores[:, :-1] >= scores[:, 1:]).all()
+
+
+def _module() -> DetectLitModule:
+    return DetectLitModule(net=_net(), optimizer=torch.optim.Adam, scheduler=None, num_classes=3)
+
+
+def test_restrict_masks_the_other_village() -> None:
+    """Classes of the screen's other village can never win."""
+    module = _module()
+    logits = torch.tensor([[[0.0, 1.0, 5.0]], [[0.0, 1.0, 5.0]]])
+    world = torch.tensor([0, 1])
+    assert torch.equal(module.restrict(logits, world), logits)  # no label map yet
+    module.set_labels(_LABELS)
+    assert module.restrict(logits, world).argmax(dim=2).flatten().tolist() == [1, 2]
+
+
+def test_loss_falls_when_the_maps_agree_with_the_targets() -> None:
+    """Training a few steps on one screen lowers the loss, so the targets and losses line up."""
+    torch.manual_seed(0)
+    module = _module().train()
+    images = torch.rand(2, 3, 64, 96)
+    targets = [
+        {"boxes": torch.tensor([[0.1, 0.4, 0.4, 0.9]]), "labels": torch.tensor([1])},
+        {
+            "boxes": torch.tensor([[0.5, 0.2, 0.9, 0.8], [0.0, 0.0, 0.2, 0.3]]),
+            "labels": torch.tensor([2, -1]),
+        },
+    ]
+    optimizer = torch.optim.Adam(module.parameters(), lr=1e-3)
+    losses = []
+    for _ in range(15):
+        loss = module._loss(module.net.maps(images), targets, 64, 96)
+        assert all(torch.isfinite(v) for v in loss.values())
+        optimizer.zero_grad()
+        loss["loss"].backward()
+        optimizer.step()
+        losses.append(float(loss["loss"]))
+    assert losses[-1] < losses[0] / 2
+
+
+def test_label_map_and_output_description_ride_in_the_checkpoint() -> None:
+    """The label map is saved with a description of the outputs and restored without it."""
+    module = _module()
+    module.set_labels(_LABELS)
+    checkpoint: dict[str, Any] = {}
+    module.on_save_checkpoint(checkpoint)
+    assert checkpoint["labels"]["classes"] == _LABELS["classes"]
+    assert checkpoint["labels"]["output"]["max_detections"] == module.net.max_detections
+    restored = _module()
+    restored.on_load_checkpoint(checkpoint)
+    assert restored.labels == _LABELS
+    assert restored.class_world.tolist() == [0, 0, 1]

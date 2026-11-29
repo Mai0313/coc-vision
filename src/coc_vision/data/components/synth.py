@@ -163,7 +163,8 @@ class CardRenderer:
             return False
         return True
 
-    def _font(self, rng: np.random.Generator, size: int) -> Font:
+    def font(self, rng: np.random.Generator, size: int) -> Font:
+        """Return one of the fonts, at random, in `size` pixels."""
         name = self.font_names[int(rng.integers(len(self.font_names)))] if self.font_names else ""
         key = (name, size)
         if key not in self._font_cache:
@@ -190,9 +191,15 @@ class CardRenderer:
         return Image.eval(img, lambda c: int(c * dark))
 
     def render(
-        self, icon: Image.Image, kind: str, world: str, name: str, rng: np.random.Generator
+        self,
+        icon: Image.Image,
+        kind: str,
+        world: str,
+        name: str,
+        rng: np.random.Generator,
+        background: bool = True,
     ) -> Image.Image:
-        """Draw one card for `icon` and return it as an RGB picture of the real crops' size.
+        """Draw one card for `icon` and return it as a picture of the real crops' size.
 
         Args:
             icon: The unit's transparent icon.
@@ -200,9 +207,10 @@ class CardRenderer:
             world: `day` or `night`.
             name: The manifest's unit name.
             rng: Source of randomness.
+            background: Whether to fill the crop around the card; without it the picture is transparent there, ready to be laid on a screen.
 
         Returns:
-            An RGB image of `CARD_W` x `CARD_H`.
+            An RGB image of `CARD_W` x `CARD_H`, RGBA without `background`.
         """
         cfg = self.config
         styles = style_for(kind, world, name)
@@ -215,7 +223,8 @@ class CardRenderer:
         top = _jitter_colour(style.top, rng, hue, value)
         bottom = _jitter_colour(style.bottom, rng, hue, value)
 
-        canvas = self._background(rng, (CARD_W * SS, CARD_H * SS))
+        size = (CARD_W * SS, CARD_H * SS)
+        canvas = self._background(rng, size) if background else Image.new("RGBA", size)
         x0 = _px(1 + int(rng.integers(-1, 3)))
         x1 = _px(110 + int(rng.integers(-2, 2)))
         y0 = _px(8 + int(rng.integers(-3, 4)))
@@ -268,7 +277,10 @@ class CardRenderer:
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, cw - 1, ch - 1), radius, fill=255)
         alpha = np.minimum(np.asarray(mask), np.asarray(card.getchannel("A")))
         card.putalpha(Image.fromarray(alpha, "L"))
-        canvas.paste(card, (x0, y0), card)
+        if background:
+            canvas.paste(card, (x0, y0), card)
+        else:
+            canvas.alpha_composite(card, (x0, y0))
         return canvas.resize((CARD_W, CARD_H), _RESAMPLE[int(rng.integers(len(_RESAMPLE)))])
 
     @staticmethod
@@ -322,7 +334,7 @@ class CardRenderer:
     ) -> int:
         n = int(rng.choice([rng.integers(1, 6), rng.integers(1, 15), rng.integers(1, 60)]))
         text = f"{n}x" if (world == "night") ^ _chance(rng, 0.15) else f"x{n}"
-        font = self._font(rng, _px(rng.uniform(21, 27)))
+        font = self.font(rng, _px(rng.uniform(21, 27)))
         y = header_h - _px(3)
         # Some layouts put the count top-left instead of top-right.
         x, anchor = (_px(8), "ls") if _chance(rng, 0.15) else (right, "rs")
@@ -390,7 +402,7 @@ class CardRenderer:
             )
             shine = (box[0] + _px(2), box[1] + _px(2), box[2] - _px(2), (box[1] + box[3]) // 2)
             draw.rounded_rectangle(shine, _px(4), fill=(255, 220, 100))
-        font = self._font(rng, int(h * 0.72))
+        font = self.font(rng, int(h * 0.72))
         centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
         draw.text(
             centre,

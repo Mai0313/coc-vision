@@ -1,0 +1,36 @@
+# @package _global_
+
+# to train the unit-icon detector on the GPU:
+# uv run --no-sync train experiment=unit_icons
+
+defaults:
+  - override /data: unit_icons
+  - override /model: detect
+  - override /callbacks: default
+  - override /trainer: gpu
+  # watch a run live with `uv run --no-sync tensorboard --logdir logs/train/runs`
+  - override /logger: [csv, tensorboard]
+
+tags: ["unit_icons", "resnet18"]
+
+seed: 12345
+
+trainer:
+  min_epochs: 1
+  max_epochs: 14
+  precision: bf16-mixed
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/map50"
+    mode: "max"
+  early_stopping:
+    monitor: "val/map50"
+    mode: "max"
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "unit_icons"
+  aim:
+    experiment: "unit_icons"
