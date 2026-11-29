@@ -1,0 +1,34 @@
+# @package _global_
+
+# to execute ONNX export run:
+# uv run --no-sync export ckpt_path=/path/to/ckpt.ckpt
+#
+# to convert the exported ONNX model to a TensorRT engine:
+# trtexec --onnx=model.onnx --saveEngine=model.engine --fp16
+
+defaults:
+  - _self_
+  - model: mnist
+  - paths: default
+  - extras: default
+  - hydra: default
+
+task_name: "export"
+
+tags: ["dev"]
+
+# passing checkpoint path is necessary for export
+ckpt_path: ???
+
+# destination path for the exported ONNX model
+output_path: ${paths.output_dir}/model.onnx
+
+# dummy input tensor shape (batch_size, channels, height, width)
+input_shape: [1, 1, 28, 28]
+input_names: ["input"]
+output_names: ["output"]
+opset_version: 18
+dynamic_batch: true
+export_net_only: true
+verify: true
+verify_atol: 1.0e-4

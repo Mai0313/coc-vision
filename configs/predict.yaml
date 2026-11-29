@@ -1,0 +1,24 @@
+# @package _global_
+
+# to execute prediction run:
+# uv run --no-sync predict ckpt_path=/path/to/ckpt.ckpt
+
+defaults:
+  - _self_
+  - data: mnist # choose datamodule with `predict_dataloader()` for prediction
+  - model: mnist
+  - logger: null
+  - trainer: default
+  - paths: default
+  - extras: default
+  - hydra: default
+
+task_name: "predict"
+
+tags: ["dev"]
+
+# passing checkpoint path is necessary for prediction
+ckpt_path: ???
+
+# optional path to save serialized prediction batches (set to null to skip saving)
+output_path: ${paths.output_dir}/predictions.pt
