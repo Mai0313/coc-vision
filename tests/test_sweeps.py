@@ -21,13 +21,13 @@ def _common_overrides(tmp_path: Path, synthetic_mnist_dir: Path) -> list[str]:
 def test_experiments(tmp_path: Path, synthetic_mnist_dir: Path) -> None:
     """Run the MNIST experiment configs in fast_dev_run mode offline.
 
-    The card experiment needs the card data folder; `test_cards_pipeline` runs it on stand-in data.
+    The card experiments need the card data folder; `test_cards_pipeline` and `test_unit_icon_pipeline` run them on stand-in data.
     """
     command = [
         "-m",
         "coc_vision.train",
         "-m",
-        "experiment=glob(*,exclude=cards)",
+        "experiment=glob(*,exclude=[cards,unit_icons])",
         "++trainer.fast_dev_run=true",
         *_common_overrides(tmp_path, synthetic_mnist_dir),
     ]

@@ -1,6 +1,7 @@
 import os
 import json
 import random
+import shutil
 import struct
 from pathlib import Path
 from collections.abc import Iterator
@@ -307,6 +308,72 @@ def coc_data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     })
     (cards_dir / "cards.json").write_text(json.dumps(records), encoding="utf-8")
     (cards_dir / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
+    return root
+
+
+@pytest.fixture(scope="session")
+def coc_screens_dir(tmp_path_factory: pytest.TempPathFactory, coc_data_dir: Path) -> Path:
+    """Create a stand-in data folder with labelled screens and a background screen.
+
+    It holds the stand-in icons, a day battle screen with three cards (the third of a unit no class knows) and a night one with two, cards 121 px apart from centre 200, one more card with no label, and a labelled menu screen with an Archer tile, a tile of a unit no class knows and a box with no unit.
+    """
+    root = tmp_path_factory.mktemp("coc_screens")
+    shutil.copytree(coc_data_dir / "icons", root / "icons")
+    icons_dir = root / "icons" / "19.32.4"
+    manifest = json.loads((icons_dir / "manifest.json").read_text(encoding="utf-8"))["icons"]
+    files = {(m["world"], m["en"]): m["file"] for m in manifest}
+    frames = root / "cardrec" / "frames"
+    frames.mkdir(parents=True)
+    screens = {
+        "screen-day": ("day", ["Archer", "Rage Spell", "Mystery"]),
+        "screen-night": ("night", ["Baby Dragon", "Battle Machine"]),
+    }
+    records, truth = [], {}
+    for frame, (world, names) in screens.items():
+        image = Image.new("RGB", (1600, 900), (60, 110, 60))
+        for k, en in enumerate(names):
+            centre = 200 + 121 * k
+            icon = Image.open(icons_dir / files.get((world, en), files["day", "Archer"]))
+            icon = icon.convert("RGBA").resize((108, 108))
+            card = Image.new("RGB", (108, 145), (70, 140, 210))
+            card.paste(icon, (0, 30), icon)
+            image.paste(card, (centre - 54, 743))
+            records.append({
+                "card": f"{frame}_{k}",
+                "frame": frame,
+                "box": [centre - 56, 735, centre + 56, 888],
+                "world": world,
+                "centre": centre,
+            })
+            truth[f"{frame}_{k}"] = en
+        image.save(frames / f"{frame}.png")
+    records.append({
+        "card": "unlabelled",
+        "frame": "screen-day",
+        "box": [900, 735, 1012, 888],
+        "world": "day",
+        "centre": 956,
+    })
+    (frames / "worlds.tsv").write_text("screen-day\tday\nscreen-night\tnight\n", encoding="utf-8")
+    (root / "cardrec" / "cards.json").write_text(json.dumps(records), encoding="utf-8")
+    (root / "cardrec" / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
+    backgrounds = root / "scout" / "day"
+    backgrounds.mkdir(parents=True)
+    noise = random.Random(7).randbytes(1600 * 900 * 3)  # noqa: S311
+    Image.frombytes("RGB", (1600, 900), noise).save(backgrounds / "scout.png")
+    exams = root / "icon_exams" / "frames"
+    exams.mkdir(parents=True)
+    menu = Image.new("RGB", (800, 600), (100, 70, 50))
+    tile = Image.open(icons_dir / files["day", "Archer"]).convert("RGBA").resize((100, 100))
+    menu.paste(tile, (100, 150), tile)
+    menu.save(exams / "menu.png")
+    boxes = [
+        {"box": [100, 150, 200, 250], "unit": "Archer", "style": "tile"},
+        {"box": [300, 150, 400, 250], "unit": "Mystery", "style": "tile"},
+        {"box": [500, 150, 520, 250], "unit": None, "style": "tile"},
+    ]
+    labels = {"screens": [{"file": "menu.png", "screen": "army", "world": "day", "boxes": boxes}]}
+    (root / "icon_exams" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
     return root
 
 

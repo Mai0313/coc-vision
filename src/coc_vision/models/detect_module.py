@@ -1,0 +1,608 @@
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+from pathlib import Path
+import functools
+
+from PIL import Image, ImageDraw, ImageFont
+import torch
+from torch.nn import functional as F  # noqa: N812
+from lightning import LightningModule
+from torchmetrics import MaxMetric, MeanMetric
+from torchvision.ops import generalized_box_iou_loss
+
+from coc_vision.models.components.box_metrics import Frame, score_frames
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from lightning.pytorch.utilities.types import OptimizerLRScheduler
+
+    from coc_vision.models.components.detect_net import Maps, DetectNet
+
+Batch = tuple[torch.Tensor, list[dict[str, torch.Tensor]], torch.Tensor, list[dict[str, Any]]]
+WORLDS = ("day", "night")
+# Review sheet colours by outcome.
+_COLOURS = {
+    "right": (80, 230, 80),
+    "wrong": (255, 70, 70),
+    "false": (255, 170, 30),
+    "edge": (90, 170, 255),
+    "ignored": (160, 160, 160),
+    "missed": (255, 60, 255),
+}
+
+
+class DetectLitModule(LightningModule):
+    """Train and score a `DetectNet`, with each detection's class restricted to the screen's village.
+
+    Training places a Gaussian peak on every box's centre cell for the centre heatmap (focal loss) and teaches the box and the class on the cells around it, weighted by that peak. The label map rides in every checkpoint, together with a description of the network's outputs, so export can write it beside the ONNX model. Testing scores the detections against the labelled boxes (average precision at IoU 0.5 and counts of what was found, missed and made up), writes `detect_report.json` and draws `detect_review.png`, the labelled screens with the most mistakes first. Prediction writes every screen with its detections drawn on it under `predictions/` and the detections as `detections.json`.
+
+    Args:
+        net: The detector.
+        optimizer: Partial that builds an optimizer given `params`.
+        scheduler: Optional partial that builds an LR scheduler given `optimizer`.
+        num_classes: Number of classes.
+        score_threshold: Least score (centre score times class probability) of a detection that counts.
+        iou_threshold: Least overlap for a detection to find a labelled box.
+        label_smoothing: Label smoothing of the class loss.
+        box_weight: Weight of the box loss against the heatmap and class losses.
+        review_limit: Most screens on the review sheet.
+        compile: Whether to compile `net` with `torch.compile` during fit setup.
+    """
+
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        net: DetectNet,
+        optimizer: Callable[..., torch.optim.Optimizer],
+        scheduler: Callable[..., torch.optim.lr_scheduler.LRScheduler] | None,
+        num_classes: int,
+        score_threshold: float = 0.3,
+        iou_threshold: float = 0.5,
+        label_smoothing: float = 0.1,
+        box_weight: float = 2.0,
+        review_limit: int = 30,
+        compile: bool = False,  # noqa: A002
+    ) -> None:
+        super().__init__()
+        self.save_hyperparameters(logger=False, ignore=["net", "optimizer", "scheduler"])
+        self.net = net
+        self._optimizer_factory = (
+            functools.partial(optimizer.func, *optimizer.args, **optimizer.keywords)
+            if isinstance(optimizer, functools.partial)
+            else optimizer
+        )
+        self._scheduler_factory = (
+            functools.partial(scheduler.func, *scheduler.args, **scheduler.keywords)
+            if isinstance(scheduler, functools.partial)
+            else scheduler
+        )
+        self._compile = compile
+        self.num_classes = num_classes
+        self.score_threshold = score_threshold
+        self.iou_threshold = iou_threshold
+        self.label_smoothing = label_smoothing
+        self.box_weight = box_weight
+        self.review_limit = review_limit
+        self.labels: dict[str, Any] | None = None
+        self.register_buffer(
+            "class_world", torch.zeros(num_classes, dtype=torch.long), persistent=False
+        )
+        self.train_loss = MeanMetric()
+        self.val_loss = MeanMetric()
+        self.val_map_best = MaxMetric()
+        self._frames: list[Frame] = []
+        self._predictions: list[dict[str, Any]] = []
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Detect objects in a batch of `[0, 1]` RGB images.
+
+        Args:
+            x: A `(batch, 3, height, width)` tensor.
+
+        Returns:
+            `boxes`, `scores` and `class_logits` as `DetectNet.decode` describes them.
+        """
+        return self.net(x)
+
+    def set_labels(self, labels: dict[str, Any] | None) -> None:
+        """Adopt a label map and the village of every class it lists.
+
+        Args:
+            labels: The label map, as the datamodule's `labels` builds it.
+
+        Raises:
+            ValueError: If the map lists a different number of classes than the network has.
+        """
+        self.labels = labels
+        if labels is None:
+            return
+        classes = labels["classes"]
+        if len(classes) != self.num_classes:
+            msg = (
+                f"The label map lists {len(classes)} classes but the model has {self.num_classes}."
+            )
+            raise ValueError(msg)
+        world = torch.tensor([WORLDS.index(c["world"]) for c in classes], dtype=torch.long)
+        self.class_world = world.to(self.class_world.device)
+
+    def restrict(self, logits: torch.Tensor, world: torch.Tensor) -> torch.Tensor:
+        """Mask the class logits of the other village.
+
+        Args:
+            logits: A `(batch, k, num_classes)` tensor.
+            world: A `(batch,)` tensor, 0 for day and 1 for night.
+
+        Returns:
+            The logits with the other village's classes at negative infinity.
+        """
+        if self.labels is None:
+            return logits
+        other = self.class_world.view(1, 1, -1) != world.view(-1, 1, 1)
+        return logits.masked_fill(other, float("-inf"))
+
+    def setup(self, stage: str) -> None:
+        """Take the label map from the datamodule and compile the network if asked.
+
+        Args:
+            stage: Lightning stage (`"fit"`, `"validate"`, `"test"`, or `"predict"`).
+        """
+        datamodule = getattr(self.trainer, "datamodule", None) if self._trainer else None
+        labels = getattr(datamodule, "labels", None)
+        if labels is not None:
+            self.set_labels(labels)
+        if self._compile and stage == "fit":
+            # Training and validation call `maps` and `decode` directly, past the module's `__call__`.
+            self.net.maps = torch.compile(self.net.maps)
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Store the label map, with a description of the network's outputs, in the checkpoint.
+
+        Args:
+            checkpoint: The checkpoint dictionary being saved.
+        """
+        if self.labels is not None:
+            checkpoint["labels"] = {
+                **self.labels,
+                "output": {
+                    "boxes": "(batch, k, 4) x1, y1, x2, y2 as fractions of the input's width and height",
+                    "scores": "(batch, k) centre score in [0, 1], descending; rows under min_score or overlapping a stronger box by more than nms_iou are all zero",
+                    "class_logits": "(batch, k, classes) logits in the order of `classes`",
+                    "max_detections": self.net.max_detections,
+                    "min_score": self.net.min_score,
+                    "nms_iou": self.net.nms_iou,
+                    "score_threshold": self.score_threshold,
+                },
+            }
+
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Restore the label map from the checkpoint.
+
+        Args:
+            checkpoint: The checkpoint dictionary being loaded.
+        """
+        if checkpoint.get("labels") is not None:
+            labels = {k: v for k, v in checkpoint["labels"].items() if k != "output"}
+            self.set_labels(labels)
+
+    def _loss(
+        self, maps: Maps, targets: list[dict[str, torch.Tensor]], height: int, width: int
+    ) -> dict[str, torch.Tensor]:
+        heat_logits, box, cls = (m.float() for m in maps)
+        b, _, h, w = heat_logits.shape
+        s = self.net.stride
+        device = heat_logits.device
+        ys = (torch.arange(h, device=device) + 0.5) * s
+        xs = (torch.arange(w, device=device) + 0.5) * s
+        heat_t = torch.zeros(b, h, w, device=device)
+        weight = torch.zeros(b, h, w, device=device)
+        box_t = torch.zeros(b, h, w, 4, device=device)
+        cls_t = torch.zeros(b, h, w, dtype=torch.long, device=device)
+        scale = torch.tensor([width, height, width, height], dtype=torch.float32, device=device)
+        for i, t in enumerate(targets):
+            keep = t["labels"] >= 0
+            boxes = t["boxes"][keep].to(device) * scale
+            labels = t["labels"][keep].to(device)
+            if not len(boxes):
+                continue
+            cx, cy = (boxes[:, 0] + boxes[:, 2]) / 2, (boxes[:, 1] + boxes[:, 3]) / 2
+            sx = ((boxes[:, 2] - boxes[:, 0]) / 6).clamp(min=s / 2).view(-1, 1, 1)
+            sy = ((boxes[:, 3] - boxes[:, 1]) / 6).clamp(min=s / 2).view(-1, 1, 1)
+            dx = xs.view(1, 1, -1) - cx.view(-1, 1, 1)
+            dy = ys.view(1, -1, 1) - cy.view(-1, 1, 1)
+            g = torch.exp(-(dx**2 / (2 * sx**2) + dy**2 / (2 * sy**2)))
+            ix = torch.div(cx, s, rounding_mode="floor").long().clamp(0, w - 1)
+            iy = torch.div(cy, s, rounding_mode="floor").long().clamp(0, h - 1)
+            g[torch.arange(len(boxes), device=device), iy, ix] = 1.0
+            peak, owner = g.max(dim=0)
+            heat_t[i] = peak
+            weight[i] = peak * (peak > 0.5)
+            box_t[i] = boxes[owner]
+            cls_t[i] = labels[owner]
+
+        p = heat_logits[:, 0].sigmoid().clamp(1e-4, 1 - 1e-4)
+        pos = heat_t == 1
+        loss_heat = -(
+            (torch.log(p) * (1 - p) ** 2)[pos].sum()
+            + (torch.log(1 - p) * p**2 * (1 - heat_t) ** 4)[~pos].sum()
+        ) / pos.sum().clamp(min=1)
+
+        region = weight > 0
+        if region.any():
+            sides = box.permute(0, 2, 3, 1)[region]
+            gx = xs.view(1, 1, w).expand(b, h, w)[region]
+            gy = ys.view(1, h, 1).expand(b, h, w)[region]
+            pred = torch.stack(
+                (gx - sides[:, 0], gy - sides[:, 1], gx + sides[:, 2], gy + sides[:, 3]), dim=1
+            )
+            wgt = weight[region]
+            loss_box = (
+                generalized_box_iou_loss(pred, box_t[region], reduction="none") * wgt
+            ).sum()
+            loss_cls = (
+                F.cross_entropy(
+                    cls.permute(0, 2, 3, 1)[region],
+                    cls_t[region],
+                    reduction="none",
+                    label_smoothing=self.label_smoothing,
+                )
+                * wgt
+            ).sum()
+            loss_box, loss_cls = loss_box / wgt.sum(), loss_cls / wgt.sum()
+        else:
+            loss_box = loss_cls = (box.sum() + cls.sum()) * 0
+        loss = loss_heat + self.box_weight * loss_box + loss_cls
+        return {"loss": loss, "heat": loss_heat, "box": loss_box, "cls": loss_cls}
+
+    def _frames_of(self, decoded: tuple[torch.Tensor, ...], batch: Batch) -> list[Frame]:
+        """Turn a batch's decoded output into scored detections in each screen's pixels."""
+        boxes, scores, logits = (d.float() for d in decoded)
+        _, targets, world, metas = batch
+        probs = self.restrict(logits, world).softmax(dim=2)
+        p, labels = probs.max(dim=2)
+        frames = []
+        for i, meta in enumerate(metas):
+            w, h = meta["size"]
+            scale = torch.tensor([w, h, w, h], dtype=torch.float32)
+            keep = scores[i] > 0
+            frames.append(
+                Frame(
+                    id=str(meta["id"]),
+                    size=(int(w), int(h)),
+                    gt_boxes=targets[i]["boxes"].float().cpu() * scale,
+                    gt_labels=targets[i]["labels"].cpu(),
+                    boxes=boxes[i][keep].cpu() * scale,
+                    labels=labels[i][keep].cpu(),
+                    scores=(scores[i][keep] * p[i][keep]).cpu(),
+                    path=str(meta.get("path", "")),
+                    screen=str(meta.get("screen", "")),
+                    gt_styles=list(meta.get("styles", [])),
+                )
+            )
+        return frames
+
+    def on_train_start(self) -> None:
+        """Reset validation metrics so sanity-check results are not retained."""
+        self.val_loss.reset()
+        self.val_map_best.reset()
+
+    def training_step(self, batch: Batch, batch_idx: int) -> torch.Tensor:
+        """Perform a single training step.
+
+        Args:
+            batch: Images, targets, villages and meta.
+            batch_idx: Index of the current batch.
+
+        Returns:
+            Loss tensor for backpropagation.
+        """
+        images, targets, _, _ = batch
+        losses = self._loss(self.net.maps(images), targets, *images.shape[-2:])
+        self.train_loss(losses["loss"])
+        self.log("train/loss", self.train_loss, on_step=False, on_epoch=True, prog_bar=True)
+        for key in ("heat", "box", "cls"):
+            self.log(f"train/loss_{key}", losses[key], on_step=False, on_epoch=True)
+        return losses["loss"]
+
+    def on_validation_epoch_start(self) -> None:
+        """Start collecting validation detections."""
+        self._frames = []
+
+    def validation_step(self, batch: Batch, batch_idx: int) -> None:
+        """Compute the validation loss and collect the detections.
+
+        Args:
+            batch: Images, targets, villages and meta.
+            batch_idx: Index of the current batch.
+        """
+        images, targets, _, _ = batch
+        maps = self.net.maps(images)
+        self.val_loss(self._loss(maps, targets, *images.shape[-2:])["loss"])
+        self.log("val/loss", self.val_loss, on_step=False, on_epoch=True, prog_bar=True)
+        self._frames += self._frames_of(self.net.decode(maps, *images.shape[-2:]), batch)
+
+    def on_validation_epoch_end(self) -> None:
+        """Log the validation mAP at IoU 0.5, its best so far, and the share of boxes found right."""
+        result = score_frames(self._frames, self.iou_threshold, self.score_threshold)
+        self.log("val/map50", result["map50"], prog_bar=True)
+        self.log("val/right", result["right"] / max(1, result["boxes"]))
+        self.log("val/false", float(result["false"]))
+        self.val_map_best(result["map50"])
+        self.log("val/map50_best", self.val_map_best.compute(), sync_dist=True, prog_bar=True)
+
+    def on_test_epoch_start(self) -> None:
+        """Start collecting test detections."""
+        self._frames = []
+
+    def test_step(self, batch: Batch, batch_idx: int) -> None:
+        """Collect the detections of a test batch, restricted to each screen's village.
+
+        Args:
+            batch: Images, targets, villages and meta.
+            batch_idx: Index of the current batch.
+        """
+        self._frames += self._frames_of(self.forward(batch[0]), batch)
+
+    def on_test_epoch_end(self) -> None:
+        """Log the test scores and write the report and review sheet."""
+        screens = {}
+        for screen in sorted({f.screen for f in self._frames} - {""}):
+            part = score_frames(
+                [f for f in self._frames if f.screen == screen],
+                self.iou_threshold,
+                self.score_threshold,
+            )
+            screens[screen] = {k: v for k, v in part.items() if k != "ap50"}
+            self.log(f"test/{screen}/map50", part["map50"])
+            self.log(f"test/{screen}/right", part["right"] / max(1, part["boxes"]))
+        result = score_frames(self._frames, self.iou_threshold, self.score_threshold)
+        boxes = max(1, result["boxes"])
+        self.log("test/map50", result["map50"])
+        self.log("test/right", result["right"] / boxes)
+        self.log("test/missed", result["missed"] / boxes)
+        self.log("test/false", float(result["false"]))
+        out = Path(self.trainer.default_root_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        report = {**self._report(result), "screens": screens, "styles": self._styles()}
+        (out / "detect_report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        self._review(out / "detect_review.png")
+
+    def _name(self, index: int) -> str:
+        if self.labels is None:
+            return str(index)
+        return str(self.labels["classes"][index]["en"])
+
+    def _styles(self) -> dict[str, dict[str, int]]:
+        """Count the outcomes of the labelled boxes by the style of their picture."""
+        styles: dict[str, dict[str, int]] = {}
+        for f in self._frames:
+            for status, style in zip(f.gt_status, f.gt_styles, strict=False):
+                if status != "ignored":
+                    counts = styles.setdefault(
+                        style, dict.fromkeys(("boxes", "right", "wrong", "missed"), 0)
+                    )
+                    counts["boxes"] += 1
+                    counts[status] += 1
+        return styles
+
+    def _report(self, result: dict[str, Any]) -> dict[str, Any]:
+        per_unit: dict[int, dict[str, Any]] = {}
+        events: dict[str, list[dict[str, Any]]] = {
+            "wrong": [],
+            "missed": [],
+            "false": [],
+            "edge": [],
+        }
+        for f in self._frames:
+            for j, status in enumerate(f.gt_status):
+                if status == "ignored":
+                    continue
+                c = int(f.gt_labels[j])
+                unit = per_unit.setdefault(
+                    c, {"unit": self._name(c), "boxes": 0, "right": 0, "wrong": 0, "missed": 0}
+                )
+                unit["boxes"] += 1
+                unit[status] += 1
+                event = {
+                    "frame": f.id,
+                    "box": [round(v, 1) for v in f.gt_boxes[j].tolist()],
+                    "true": self._name(c),
+                    "style": f.gt_styles[j] if j < len(f.gt_styles) else "",
+                }
+                if status == "wrong":
+                    i = f.gt_match[j]
+                    events["wrong"].append({
+                        **event,
+                        "pred": self._name(int(f.labels[i])),
+                        "score": round(float(f.scores[i]), 4),
+                    })
+                elif status == "missed":
+                    events["missed"].append(event)
+            for i, status in enumerate(f.pred_status):
+                if status in {"false", "edge"}:
+                    events[status].append({
+                        "frame": f.id,
+                        "box": [round(v, 1) for v in f.boxes[i].tolist()],
+                        "pred": self._name(int(f.labels[i])),
+                        "score": round(float(f.scores[i]), 4),
+                    })
+        for c, unit in per_unit.items():
+            unit["ap50"] = round(result["ap50"].get(c, 0.0), 4)
+        return {
+            "frames": len(self._frames),
+            "score_threshold": self.score_threshold,
+            "iou_threshold": self.iou_threshold,
+            **{k: v for k, v in result.items() if k != "ap50"},
+            "per_unit": sorted(
+                per_unit.values(), key=lambda u: (u["right"] / u["boxes"], u["unit"])
+            ),
+            "wrong_boxes": events["wrong"],
+            "missed_boxes": events["missed"],
+            "false_boxes": events["false"],
+            "edge_boxes": events["edge"],
+        }
+
+    def _draw(self, image: Image.Image, f: Frame, top: int) -> None:
+        """Draw a frame's outcomes on `image`, a crop of the frame starting at row `top`."""
+        draw = ImageDraw.Draw(image)
+        font = ImageFont.load_default(13)
+        shown = [(i, s) for i, s in enumerate(f.pred_status) if s != "below"]
+        for k, (i, status) in enumerate(sorted(shown, key=lambda t: float(f.boxes[t[0]][0]))):
+            x1, y1, x2, y2 = f.boxes[i].tolist()
+            draw.rectangle((x1, y1 - top, x2, y2 - top), outline=_COLOURS[status], width=3)
+            text = f"{self._name(int(f.labels[i]))} {float(f.scores[i]):.2f}"
+            if status == "wrong":
+                j = f.gt_match.index(i)
+                text += f" (is {self._name(int(f.gt_labels[j]))})"
+            draw.text((x1, y1 - top - 16 - 15 * (k % 2)), text, fill=_COLOURS[status], font=font)
+        for j, status in enumerate(f.gt_status):
+            if status == "missed":
+                x1, y1, x2, y2 = f.gt_boxes[j].tolist()
+                draw.rectangle(
+                    (x1 + 4, y1 - top + 4, x2 - 4, y2 - top - 4),
+                    outline=_COLOURS["missed"],
+                    width=2,
+                )
+                draw.text(
+                    (x1 + 6, y2 - top - 22),
+                    f"missed: {self._name(int(f.gt_labels[j]))}",
+                    fill=_COLOURS["missed"],
+                    font=font,
+                )
+
+    def _review(self, path: Path) -> None:
+        """Draw the labelled screens, those with the most mistakes first, cropped to their boxes."""
+
+        def mistakes(f: Frame) -> tuple[int, float]:
+            bad = sum(s in {"wrong", "missed"} for s in f.gt_status) + sum(
+                s in {"false", "edge"} for s in f.pred_status
+            )
+            right = [float(f.scores[i]) for i, s in enumerate(f.pred_status) if s == "right"]
+            return -bad, min(right, default=1.0)
+
+        frames = [f for f in sorted(self._frames, key=mistakes) if f.path][: self.review_limit]
+        tiles = []
+        font = ImageFont.load_default(15)
+        for f in frames:
+            with Image.open(f.path) as im:
+                image = im.convert("RGB")
+            ys = [*f.gt_boxes[:, 1::2].flatten().tolist()] + [
+                v
+                for i, s in enumerate(f.pred_status)
+                if s != "below"
+                for v in f.boxes[i, 1::2].tolist()
+            ]
+            top = max(0, int(min(ys, default=0)) - 48)
+            bottom = min(image.height, int(max(ys, default=image.height)) + 12)
+            tile = Image.new("RGB", (image.width, bottom - top + 22), (20, 20, 24))
+            tile.paste(image.crop((0, top, image.width, bottom)), (0, 22))
+            self._draw(tile, f, top - 22)
+            summary = "  ".join(
+                f"{k} {f.gt_status.count(k) + f.pred_status.count(k)}"
+                for k in ("right", "wrong", "missed", "false", "edge")
+            )
+            ImageDraw.Draw(tile).text((6, 3), f"{f.id}   {summary}", fill="white", font=font)
+            tiles.append(tile)
+        if not tiles:
+            return
+        sheet = Image.new(
+            "RGB", (max(t.width for t in tiles), sum(t.height for t in tiles)), (20, 20, 24)
+        )
+        y = 0
+        for tile in tiles:
+            sheet.paste(tile, (0, y))
+            y += tile.height
+        sheet.save(path)
+
+    def predict_step(
+        self, batch: Batch, batch_idx: int, dataloader_idx: int = 0
+    ) -> list[dict[str, Any]]:
+        """Detect on a batch of screens, draw each with its detections and return them.
+
+        Args:
+            batch: Images, targets (unused), villages and meta.
+            batch_idx: Index of the current batch.
+            dataloader_idx: Index of the current dataloader.
+
+        Returns:
+            One entry per screen: its id, village, size and detections (box in the screen's pixels, class index, key, English name and score), strongest first.
+        """
+        out = Path(self.trainer.default_root_dir) / "predictions"
+        out.mkdir(parents=True, exist_ok=True)
+        results = []
+        for f, world in zip(
+            self._frames_of(self.forward(batch[0]), batch), batch[2].tolist(), strict=True
+        ):
+            keep = [
+                i
+                for i in torch.argsort(f.scores, descending=True).tolist()
+                if f.scores[i] >= self.score_threshold
+            ]
+            detections = [
+                {
+                    "box": [round(v, 1) for v in f.boxes[i].tolist()],
+                    "class": int(f.labels[i]),
+                    "key": self.labels["classes"][int(f.labels[i])]["key"]
+                    if self.labels
+                    else None,
+                    "en": self._name(int(f.labels[i])),
+                    "score": round(float(f.scores[i]), 4),
+                }
+                for i in keep
+            ]
+            results.append({
+                "frame": f.id,
+                "world": WORLDS[world],
+                "size": list(f.size),
+                "detections": detections,
+            })
+            if f.path:
+                f.pred_status = ["below"] * len(f.boxes)
+                for i in keep:
+                    f.pred_status[i] = "right"
+                f.gt_status = []
+                with Image.open(f.path) as im:
+                    image = im.convert("RGB")
+                self._draw(image, f, 0)
+                image.save(out / f"{f.id}.png")
+        self._predictions += results
+        return results
+
+    def on_predict_epoch_start(self) -> None:
+        """Start collecting the predictions."""
+        self._predictions = []
+
+    def on_predict_epoch_end(self) -> None:
+        """Write the detections of every screen as `detections.json`."""
+        name = (
+            "detections.json"
+            if self.trainer.world_size == 1
+            else f"detections_rank{self.global_rank}.json"
+        )
+        path = Path(self.trainer.default_root_dir) / name
+        path.write_text(
+            json.dumps(self._predictions, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+
+    def configure_optimizers(self) -> OptimizerLRScheduler:
+        """Configure the optimizer and optional learning-rate scheduler.
+
+        Returns:
+            Optimizer and optional LR scheduler configuration for Lightning.
+        """
+        optimizer = self._optimizer_factory(params=self.parameters())
+        if self._scheduler_factory is not None:
+            scheduler = self._scheduler_factory(optimizer=optimizer)
+            return {
+                "optimizer": optimizer,
+                "lr_scheduler": {
+                    "scheduler": scheduler,
+                    "monitor": "val/loss",
+                    "interval": "epoch",
+                    "frequency": 1,
+                },
+            }
+        return {"optimizer": optimizer}

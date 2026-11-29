@@ -1,0 +1,23 @@
+_target_: coc_vision.data.unit_icon_datamodule.UnitIconDataModule
+icons_dir: ${paths.coc_data_dir}/icons/19.32.4
+# labelled battle screens (shared with the card classifier) and labelled screens of other kinds, for testing
+battle_dir: ${paths.coc_data_dir}/cardrec
+exams_dir: ${paths.coc_data_dir}/icon_exams
+# screens kept apart from the test screens; their battlefield (never their card row) fills the synthetic screens
+backgrounds_dir: ${paths.coc_data_dir}/scout/day
+background_box: [0, 60, 1600, 700]
+max_backgrounds: 64
+# the first that loads on the machine is used, in random turns; Pillow's own font when none load
+fonts: [impact.ttf, ariblk.ttf, arialbd.ttf, seguibl.ttf, DejaVuSans-Bold.ttf]
+image_size: [576, 1024] # (height, width) of the network input; real screens are 900 x 1600
+train_size: 16384
+val_size: 512
+batch_size: 32 # Needs to be divisible by the number of devices (e.g., if in a distributed setup)
+num_workers: 8
+pin_memory: True
+synth: {}
+screen: {}
+seed: 0
+# screens `predict` reads, with an optional worlds.tsv naming each one's village
+predict_dir: ${paths.coc_data_dir}/cardrec/frames
+default_world: day

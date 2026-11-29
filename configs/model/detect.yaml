@@ -1,0 +1,34 @@
+_target_: coc_vision.models.detect_module.DetectLitModule
+
+# number of units in the icon manifest (144 for game version 19.32.4); training checks it
+num_classes: 144
+
+optimizer:
+  _target_: torch.optim.AdamW
+  _partial_: true
+  lr: 0.001
+  weight_decay: 0.05
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  _partial_: true
+  T_max: ${oc.select:trainer.max_epochs,14} # export composes no trainer
+
+net:
+  _target_: coc_vision.models.components.detect_net.DetectNet
+  num_classes: ${model.num_classes}
+  backbone: resnet18
+  pretrained: true
+  width: 128
+  max_detections: 100
+  min_score: 0.05
+  nms_iou: 0.5
+
+score_threshold: 0.3
+iou_threshold: 0.5
+label_smoothing: 0.1
+box_weight: 2.0
+review_limit: 30
+
+# compile model for faster training with pytorch 2.0
+compile: false
