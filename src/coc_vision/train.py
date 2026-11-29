@@ -6,7 +6,7 @@ import hydra
 import lightning
 from lightning.pytorch.callbacks import ModelCheckpoint
 
-from lightning_hydra_template.utils import (
+from coc_vision.utils import (
     RankedLogger,
     extras,
     task_wrapper,

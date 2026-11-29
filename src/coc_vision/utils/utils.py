@@ -9,7 +9,7 @@ import functools
 
 import rootutils
 
-from lightning_hydra_template.utils import pylogger, rich_utils
+from coc_vision.utils import pylogger, rich_utils
 
 if TYPE_CHECKING:
     from collections.abc import Callable

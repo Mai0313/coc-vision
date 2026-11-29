@@ -6,9 +6,9 @@ from lightning import Trainer
 from omegaconf import DictConfig, open_dict
 from hydra.core.hydra_config import HydraConfig
 
-from lightning_hydra_template.train import train
-from lightning_hydra_template.predict import predict
-from lightning_hydra_template.models.mnist_module import MNISTLitModule
+from coc_vision.train import train
+from coc_vision.predict import predict
+from coc_vision.models.mnist_module import MNISTLitModule
 
 from tests.helpers.run_command import run_command
 
@@ -127,7 +127,7 @@ def test_predict_cli_subprocess(
     output_path = predict_dir / "predictions.pt"
     run_command([
         "-m",
-        "lightning_hydra_template.predict",
+        "coc_vision.predict",
         f"ckpt_path={ckpt_path}",
         f"paths.data_dir={synthetic_mnist_dir}",
         "data.train_val_test_split=[128,32,32]",

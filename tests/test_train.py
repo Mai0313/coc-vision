@@ -6,7 +6,7 @@ import lightning
 from omegaconf import DictConfig, open_dict
 from hydra.core.hydra_config import HydraConfig
 
-from lightning_hydra_template.train import train
+from coc_vision.train import train
 
 
 def test_train_fast_dev_run(cfg_train: DictConfig) -> None:

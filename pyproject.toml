@@ -60,9 +60,9 @@ omit = ["*/__init__.py"]
 # ================== #
 
 [project]
-name = "lightning-hydra-template"
+name = "coc-vision"
 version = "0.1.0"
-description = "PyTorch Lightning + Hydra project template managed with uv"
+description = "Clash of Clans battle-card classifier trained on synthetic cards with PyTorch Lightning + Hydra"
 authors = [
     { name = "Wei", email = "mai@mai0313.com" },
 ]
@@ -84,14 +84,14 @@ requires-python = ">= 3.12"
 license = { text = "MIT" }
 
 [project.urls]
-Homepage = "https://mai0313.github.io/lightning-hydra-template/"
-Repository = "https://github.com/Mai0313/lightning-hydra-template"
+Homepage = "https://mai0313.github.io/coc-vision/"
+Repository = "https://github.com/Mai0313/coc-vision"
 
 [project.scripts]
-train = "lightning_hydra_template.train:main"
-evaluate = "lightning_hydra_template.eval:main"
-predict = "lightning_hydra_template.predict:main"
-export = "lightning_hydra_template.export:main"
+train = "coc_vision.train:main"
+evaluate = "coc_vision.eval:main"
+predict = "coc_vision.predict:main"
+export = "coc_vision.export:main"
 
 [project.optional-dependencies]
 cpu = [
@@ -147,11 +147,11 @@ allow-direct-references = true
 
 [tool.hatch.build]
 include = [
-    "src/lightning_hydra_template"
+    "src/coc_vision"
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/lightning_hydra_template"]
+packages = ["src/coc_vision"]
 
 [tool.hatch.build.targets.sdist]
 # Basically everything except hidden files/directories (such as .github, .devcontainers, .python-version, etc)
@@ -508,7 +508,7 @@ skip-magic-trailing-comma = true
 # For more info:
 # https://docs.pydantic.dev/logfire/api/logfire/#logfire.configure
 [tool.logfire]
-service_name = "lightning-hydra-template"
+service_name = "coc-vision"
 trace_sample_rate = 1.0
 console_colors = "auto"
 console_span_style = "show-parents"

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from pathlib import Path
 
 import hydra
+import torch
 
-from lightning_hydra_template.utils import (
+from coc_vision.utils import (
     RankedLogger,
     extras,
     task_wrapper,
@@ -25,20 +27,20 @@ log = RankedLogger(__name__, rank_zero_only=True)
 
 
 @task_wrapper
-def evaluate(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Evaluate a checkpoint on a datamodule test set.
+def predict(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run batch inference with a checkpoint on a datamodule prediction set.
 
     Args:
         cfg: A DictConfig configuration composed by Hydra.
 
     Returns:
-        A tuple of `(metric_dict, object_dict)` with logged metrics and instantiated objects.
+        A tuple of `(metric_dict, object_dict)` with batch count metrics and instantiated objects.
 
     Raises:
         ValueError: If `cfg.ckpt_path` is not provided.
     """
     if not cfg.ckpt_path:
-        msg = "ckpt_path must be provided for evaluation."
+        msg = "ckpt_path must be provided for prediction."
         raise ValueError(msg)
 
     log.info(f"Instantiating datamodule <{cfg.data['_target_']}>")
@@ -53,36 +55,56 @@ def evaluate(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     log.info(f"Instantiating trainer <{cfg.trainer['_target_']}>")
     trainer: Trainer = hydra.utils.instantiate(cfg.trainer, logger=logger)
 
-    object_dict = {
+    output_path_cfg = cfg.get("output_path")
+    object_dict: dict[str, Any] = {
         "cfg": cfg,
         "datamodule": datamodule,
         "model": model,
         "logger": logger,
         "trainer": trainer,
+        "predictions": None,
+        "output_path": None,
     }
 
     if logger:
         log.info("Logging hyperparameters!")
         log_hyperparameters(object_dict)
 
-    log.info("Starting testing!")
-    trainer.test(model=model, datamodule=datamodule, ckpt_path=cfg.ckpt_path)
+    log.info("Starting prediction!")
+    predictions = trainer.predict(model=model, datamodule=datamodule, ckpt_path=cfg.ckpt_path)
+    object_dict["predictions"] = predictions
 
-    metric_dict = trainer.callback_metrics
+    if output_path_cfg:
+        if predictions is None:
+            log.warning("Predictions are None; skipping saving to disk.")
+        else:
+            output_path = Path(output_path_cfg)
+            if trainer.world_size > 1:
+                output_path = output_path.with_stem(
+                    f"{output_path.stem}_rank{trainer.global_rank}"
+                )
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            torch.save(predictions, output_path)
+            object_dict["output_path"] = str(output_path)
+            log.info(f"Saved predictions to <{output_path}>")
+
+    metric_dict: dict[str, Any] = {
+        "num_batches": len(predictions) if predictions is not None else 0
+    }
 
     return metric_dict, object_dict
 
 
-@hydra.main(config_path=_CONFIG_DIR, config_name="eval.yaml")
+@hydra.main(config_path=_CONFIG_DIR, config_name="predict.yaml")
 def main(cfg: DictConfig) -> None:
-    """Main entry point for evaluation.
+    """Main entry point for batch prediction.
 
     Args:
         cfg: A DictConfig configuration composed by Hydra.
     """
     extras(cfg)
 
-    evaluate(cfg)
+    predict(cfg)
 
 
 if __name__ == "__main__":

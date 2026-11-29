@@ -5,7 +5,7 @@ from typing import Any
 from omegaconf import OmegaConf
 from lightning.pytorch.utilities.rank_zero import rank_zero_only
 
-from lightning_hydra_template.utils import pylogger
+from coc_vision.utils import pylogger
 
 log = pylogger.RankedLogger(__name__, rank_zero_only=True)
 

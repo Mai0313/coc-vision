@@ -22,7 +22,7 @@ def test_experiments(tmp_path: Path, synthetic_mnist_dir: Path) -> None:
     """Run all experiment configs in fast_dev_run mode offline."""
     command = [
         "-m",
-        "lightning_hydra_template.train",
+        "coc_vision.train",
         "-m",
         "experiment=glob(*)",
         "++trainer.fast_dev_run=true",
@@ -35,7 +35,7 @@ def test_hydra_sweep(tmp_path: Path, synthetic_mnist_dir: Path) -> None:
     """Run a Hydra multirun sweep over learning rates offline."""
     command = [
         "-m",
-        "lightning_hydra_template.train",
+        "coc_vision.train",
         "-m",
         "model.optimizer.lr=0.005,0.01",
         "++trainer.fast_dev_run=true",
@@ -48,7 +48,7 @@ def test_optuna_sweep(tmp_path: Path, synthetic_mnist_dir: Path) -> None:
     """Run an Optuna hyperparameter sweep offline."""
     command = [
         "-m",
-        "lightning_hydra_template.train",
+        "coc_vision.train",
         "-m",
         "hparams_search=mnist_optuna",
         "hydra.sweeper.n_trials=2",

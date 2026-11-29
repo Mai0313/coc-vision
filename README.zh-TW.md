@@ -1,23 +1,14 @@
 <div align="center" markdown="1">
 
-# Lightning Hydra Template
+# CoC Vision
 
-[![PyPI version](https://img.shields.io/pypi/v/lightning-hydra-template.svg)](https://pypi.org/project/lightning-hydra-template/) [![python](https://img.shields.io/badge/-Python_%7C_3.12%7C_3.13%7C_3.14-blue?logo=python&logoColor=white)](https://www.python.org/downloads/source/) [![uv](https://img.shields.io/badge/-uv_dependency_management-2C5F2D?logo=python&logoColor=white)](https://docs.astral.sh/uv/) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![ty](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json)](https://github.com/astral-sh/ty) [![Pydantic v2](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/pydantic/pydantic/main/docs/badge/v2.json)](https://docs.pydantic.dev/latest/contributing/#badges) [![tests](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/test.yml/badge.svg)](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/test.yml) [![code-quality](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/code-quality-check.yml/badge.svg)](https://github.com/Mai0313/lightning-hydra-template/actions/workflows/code-quality-check.yml) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Mai0313/lightning-hydra-template) [![license](https://img.shields.io/badge/License-MIT-green.svg?labelColor=gray)](https://github.com/Mai0313/lightning-hydra-template/tree/main?tab=License-1-ov-file) [![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Mai0313/lightning-hydra-template/pulls) [![contributors](https://img.shields.io/github/contributors/Mai0313/lightning-hydra-template.svg)](https://github.com/Mai0313/lightning-hydra-template/graphs/contributors)
+[![PyPI version](https://img.shields.io/pypi/v/coc-vision.svg)](https://pypi.org/project/coc-vision/) [![python](https://img.shields.io/badge/-Python_%7C_3.12%7C_3.13%7C_3.14-blue?logo=python&logoColor=white)](https://www.python.org/downloads/source/) [![uv](https://img.shields.io/badge/-uv_dependency_management-2C5F2D?logo=python&logoColor=white)](https://docs.astral.sh/uv/) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![ty](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json)](https://github.com/astral-sh/ty) [![Pydantic v2](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/pydantic/pydantic/main/docs/badge/v2.json)](https://docs.pydantic.dev/latest/contributing/#badges) [![tests](https://github.com/Mai0313/coc-vision/actions/workflows/test.yml/badge.svg)](https://github.com/Mai0313/coc-vision/actions/workflows/test.yml) [![code-quality](https://github.com/Mai0313/coc-vision/actions/workflows/code-quality-check.yml/badge.svg)](https://github.com/Mai0313/coc-vision/actions/workflows/code-quality-check.yml) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Mai0313/coc-vision) [![license](https://img.shields.io/badge/License-MIT-green.svg?labelColor=gray)](https://github.com/Mai0313/coc-vision/tree/main?tab=License-1-ov-file) [![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/Mai0313/coc-vision/pulls) [![contributors](https://img.shields.io/github/contributors/Mai0313/coc-vision.svg)](https://github.com/Mai0313/coc-vision/graphs/contributors)
 
 </div>
 
-以 `uv` 管理的通用 PyTorch Lightning + Hydra 深度學習專案模板，結合 [Mai0313/repo_template](https://github.com/Mai0313/repo_template) 的開發工具鏈與 CI 基礎，以及 [ashleve/lightning-hydra-template](https://github.com/ashleve/lightning-hydra-template) 的訓練架構與可執行的 MNIST 範例。
-
-> [!IMPORTANT]
-> 這是一個模板倉庫。請點擊 [使用此模板](https://github.com/Mai0313/lightning-hydra-template/generate) 建立您自己的倉庫，而非直接在此倉庫開發。
+為 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 辨識《部落衝突》戰鬥卡片的分類器，以 PyTorch Lightning + Hydra 訓練、以 `uv` 管理。專案由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 建立，保留其 MNIST 範例作為模板的端到端檢查。
 
 其他語言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
-
-## 從模板建立新專案
-
-1. 在 GitHub 上點擊 [使用此模板](https://github.com/Mai0313/lightning-hydra-template/generate)（或 clone 此倉庫）建立您的專案倉庫。
-2. 更新 `pyproject.toml`、`src/lightning_hydra_template/`、`configs/` 中的 `_target_` 路徑、`mkdocs.yml`、README 與工作流程中的套件與專案識別名稱。完整更名與初始化清單請見 [AGENTS.md](https://github.com/Mai0313/lightning-hydra-template/blob/main/AGENTS.md)。
-3. 以您自己的 `LightningDataModule`、`LightningModule` 與 Hydra 設定檔替換內建的 MNIST 範例。
 
 ## 環境設定（`uv`）
 
@@ -116,9 +107,9 @@ uv run --no-sync train -m hparams_search=mnist_optuna experiment=example
 
 物件偵測等新任務可直接套用現有目錄結構，無需重新組織：
 
-- **資料**：將自訂 `Dataset` 與變動大小標註用的 `collate_fn` 放在 `src/lightning_hydra_template/data/components/`，並於 `src/lightning_hydra_template/data/` 以 `LightningDataModule` 封裝（包含供 `predict` 使用的 `predict_dataloader`）。
+- **資料**：將自訂 `Dataset` 與變動大小標註用的 `collate_fn` 放在 `src/coc_vision/data/components/`，並於 `src/coc_vision/data/` 以 `LightningDataModule` 封裝（包含供 `predict` 使用的 `predict_dataloader`）。
 
-- **模型與匯出**：將純 `nn.Module` backbone 與 head 放在 `src/lightning_hydra_template/models/components/`，讓 `export` 可直接追蹤匯出；並於 `src/lightning_hydra_template/models/` 的 `LightningModule` 內實作訓練、驗證、`predict_step` 與指標記錄（例如 `torchmetrics` 的 `MeanAveragePrecision`）。
+- **模型與匯出**：將純 `nn.Module` backbone 與 head 放在 `src/coc_vision/models/components/`，讓 `export` 可直接追蹤匯出；並於 `src/coc_vision/models/` 的 `LightningModule` 內實作訓練、驗證、`predict_step` 與指標記錄（例如 `torchmetrics` 的 `MeanAveragePrecision`）。
 
 - **設定檔**：在 `configs/data/`、`configs/model/` 與 `configs/experiment/` 新增對應的 YAML 設定檔。
 
@@ -130,10 +121,10 @@ uv run --no-sync train -m hparams_search=mnist_optuna experiment=example
 
 ## 貢獻
 
-開發環境、測試、程式碼檢查、文件、CI 與發佈流程請見 [CONTRIBUTING.md](https://github.com/Mai0313/lightning-hydra-template/blob/main/.github/CONTRIBUTING.md)。
+開發環境、測試、程式碼檢查、文件、CI 與發佈流程請見 [CONTRIBUTING.md](https://github.com/Mai0313/coc-vision/blob/main/.github/CONTRIBUTING.md)。
 
 ## 授權與致謝
 
-本專案採用 MIT 授權 — 詳見 [LICENSE](https://github.com/Mai0313/lightning-hydra-template/blob/main/LICENSE)。
+本專案採用 MIT 授權 — 詳見 [LICENSE](https://github.com/Mai0313/coc-vision/blob/main/LICENSE)。
 
 訓練架構、Hydra 設定佈局與 MNIST 範例改編自 [ashleve/lightning-hydra-template](https://github.com/ashleve/lightning-hydra-template)（`Copyright (c) 2021 ashleve`）。

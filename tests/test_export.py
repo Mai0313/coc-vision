@@ -7,8 +7,8 @@ import pytest
 from omegaconf import DictConfig, open_dict
 from hydra.core.hydra_config import HydraConfig
 
-from lightning_hydra_template.train import train
-from lightning_hydra_template.export import export, _verify_onnx_model
+from coc_vision.train import train
+from coc_vision.export import export, _verify_onnx_model
 
 from tests.helpers.run_command import run_command
 
@@ -124,7 +124,7 @@ def test_export_cli_subprocess(tmp_path: Path, cfg_train: DictConfig) -> None:
     output_path = export_dir / "model.onnx"
     run_command([
         "-m",
-        "lightning_hydra_template.export",
+        "coc_vision.export",
         f"ckpt_path={ckpt_path}",
         f"paths.log_dir={export_dir}",
         f"hydra.run.dir={export_dir}",
