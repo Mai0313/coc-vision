@@ -65,9 +65,7 @@ def _verify_onnx_model(
         atol: Maximum allowed absolute difference between PyTorch and ONNX Runtime outputs.
 
     Returns:
-        `max_abs_diff` across checked inputs, the number of `samples` checked and, for
-        `(batch, classes)` outputs, the share of samples whose `argmax` agrees
-        (`argmax_agreement`); `None` if `onnxruntime` is not installed.
+        `max_abs_diff` across checked inputs and every output, the number of `samples` checked and, for a single `(batch, classes)` output, the share of samples whose `argmax` agrees (`argmax_agreement`); `None` if `onnxruntime` is not installed.
 
     Raises:
         ValueError: If `max_abs_diff` exceeds `atol`.
@@ -84,23 +82,28 @@ def _verify_onnx_model(
     samples = agree = 0
     for test_input in test_inputs:
         with torch.no_grad():
-            torch_output = export_module(test_input).detach().cpu()
+            torch_outputs = export_module(test_input)
+        if isinstance(torch_outputs, torch.Tensor):
+            torch_outputs = (torch_outputs,)
         ort_outputs = session.run(None, {input_name: test_input.detach().cpu().numpy()})
-        ort_output = torch.from_numpy(ort_outputs[0])
-        if not (torch.isfinite(torch_output).all() and torch.isfinite(ort_output).all()):
-            msg = "ONNX numerical verification failed: non-finite values detected in outputs."
-            raise ValueError(msg)
-        diff = float((torch_output - ort_output).abs().max().item())
-        if not math.isfinite(diff) or diff > atol:
-            msg = (
-                f"ONNX numerical verification failed: max_abs_diff={diff:.6e} "
-                f"exceeds atol={atol:.6e}."
-            )
-            raise ValueError(msg)
-        max_abs_diff = max(max_abs_diff, diff)
-        samples += int(torch_output.shape[0]) if torch_output.ndim else 1
-        if torch_output.ndim == 2:
-            agree += int((torch_output.argmax(dim=1) == ort_output.argmax(dim=1)).sum())
+        for torch_raw, ort_array in zip(torch_outputs, ort_outputs, strict=True):
+            torch_output = torch_raw.detach().cpu()
+            ort_output = torch.from_numpy(ort_array)
+            if not (torch.isfinite(torch_output).all() and torch.isfinite(ort_output).all()):
+                msg = "ONNX numerical verification failed: non-finite values detected in outputs."
+                raise ValueError(msg)
+            diff = float((torch_output - ort_output).abs().max().item())
+            if not math.isfinite(diff) or diff > atol:
+                msg = (
+                    f"ONNX numerical verification failed: max_abs_diff={diff:.6e} "
+                    f"exceeds atol={atol:.6e}."
+                )
+                raise ValueError(msg)
+            max_abs_diff = max(max_abs_diff, diff)
+        first, ort_first = torch_outputs[0].detach().cpu(), torch.from_numpy(ort_outputs[0])
+        samples += int(first.shape[0]) if first.ndim else 1
+        if len(torch_outputs) == 1 and first.ndim == 2:
+            agree += int((first.argmax(dim=1) == ort_first.argmax(dim=1)).sum())
 
     result = {"max_abs_diff": max_abs_diff, "samples": float(samples)}
     if agree:
