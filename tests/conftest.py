@@ -406,3 +406,104 @@ def cfg_cards(tmp_path: Path, coc_data_dir: Path) -> Iterator[DictConfig]:
             cfg.logger = None
     yield cfg
     GlobalHydra.instance().clear()
+
+
+# Stand-in buildings: (world, kind, name, class id, levels, footprint, variants, colour).
+_FAKE_BUILDINGS = [
+    ("day", "building", "Cannon", "Cannon_1-2", [1, 2], 3, ["base", "turret00"], (200, 60, 60)),
+    ("day", "building", "Cannon", "Cannon_3", [3, 3], 3, ["base"], (230, 90, 40)),
+    ("day", "building", "Town Hall", "Town_Hall_1", [1, 1], 4, ["base"], (60, 60, 220)),
+    ("day", "building", "Builders Hut", "Builders_Hut_1", [1, 1], 2, ["base"], (60, 200, 60)),
+    ("night", "building", "BB Cannon", "BB_Cannon_1", [1, 1], 2, ["base"], (250, 250, 0)),
+    (
+        "day",
+        "wall",
+        "Wall",
+        "Wall_1",
+        [1, 1],
+        1,
+        ["post", "link1", "link2", "link3"],
+        (90, 90, 90),
+    ),
+    ("day", "trap", "Bomb", "Bomb_1", [1, 1], 1, ["base"], (0, 0, 0)),
+    ("day", "obstacle", "Pine Tree", "Pine_Tree_1", [1, 1], 2, ["base"], (20, 120, 20)),
+    ("day", "decoration", "Flag", "Flag_1", [1, 1], None, ["base"], (250, 250, 250)),
+]
+
+
+def _diamond(tiles: int, colour: tuple[int, int, int], units: int = 56) -> Image.Image:
+    """Draw a footprint diamond `tiles` wide whose top corner is the picture's top centre."""
+    w, h = tiles * units, round(tiles * units * 0.75)
+    image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(image).polygon(
+        [(w / 2, 0), (w, h / 2), (w / 2, h), (0, h / 2)], fill=(*colour, 255)
+    )
+    return image
+
+
+@pytest.fixture(scope="session")
+def coc_village_dir(tmp_path_factory: pytest.TempPathFactory, coc_screens_dir: Path) -> Path:
+    """Add stand-in buildings, a ground and a labelled village screen to a copy of the screens folder.
+
+    Each building picture is its footprint's diamond, anchored on its top corner, so a building's box is its footprint's.
+    """
+    root = tmp_path_factory.mktemp("coc_village")
+    shutil.copytree(coc_screens_dir, root, dirs_exist_ok=True)
+    folder = root / "buildings" / "19.32.4"
+    images = []
+    for world, kind, name, class_id, levels, tiles, variants, colour in _FAKE_BUILDINGS:
+        for variant in variants:
+            file = f"{world}/{kind}/{name}/{class_id}__{variant}.png"
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            _diamond(tiles or 1, colour).save(folder / file)
+            images.append({
+                "file": file,
+                "world": world,
+                "kind": kind,
+                "name": name,
+                "en": name,
+                "zh": None,
+                "data_id": 1000000 + len(images),
+                "class_id": class_id,
+                "levels": levels,
+                "variant": variant,
+                "footprint": [tiles, tiles] if tiles else None,
+                "anchor": [(tiles or 1) * 28, 0],
+                "export": class_id.lower(),
+            })
+    ground = Image.new("RGBA", (3039, 2282), (90, 150, 60, 255))
+    ground.save(folder / "ground.png")
+    images.append({
+        "file": "ground.png",
+        "world": "day",
+        "kind": "ground",
+        "name": "HomeDefault",
+        "en": None,
+        "zh": None,
+        "data_id": None,
+        "class_id": "ground_1",
+        "levels": [1, 1],
+        "variant": "base",
+        "footprint": None,
+        "anchor": [1520, 1141],
+        "export": "ground",
+    })
+    (folder / "manifest.json").write_text(
+        json.dumps({"game_version": "19.32.4", "tile_units": 56, "images": images}),
+        encoding="utf-8",
+    )
+    exams = root / "building_exams" / "frames"
+    exams.mkdir(parents=True)
+    screen = Image.new("RGB", (1600, 900), (90, 150, 60))
+    hall = _diamond(4, (60, 60, 220)).resize((104, 78))
+    screen.paste(hall, (700, 300), hall)
+    screen.save(exams / "village.png")
+    boxes = [
+        {"box": [700, 300, 804, 378], "unit": "Town_Hall_1", "style": "4x4"},
+        {"box": [100, 100, 150, 140], "unit": None, "style": "2x2"},
+    ]
+    labels = {
+        "screens": [{"file": "village.png", "screen": "village", "world": "day", "boxes": boxes}]
+    }
+    (root / "building_exams" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    return root

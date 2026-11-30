@@ -20,13 +20,15 @@ from coc_vision.data.components.screen_synth import (
     ScreenRenderer,
 )
 from coc_vision.data.components.card_datasets import WORLDS, to_tensor
+from coc_vision.data.components.village_synth import VillageConfig, VillageRenderer
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from coc_vision.data.components.units import Unit
+    from coc_vision.data.components.village_synth import Building
 
-# `(image, target, world, meta)`: the target holds `boxes` as `(n, 4)` `x1, y1, x2, y2` in [0, 1] of the screen and `labels` as `(n,)` class indices (-1 for a box no prediction is charged for); meta holds the screen's `id`, its original `size`, for files its `path`, and for labelled screens the kind of `screen` and each box's picture `styles`.
+# `(image, target, world, meta)`: the target holds `boxes` as `(n, 4)` `x1, y1, x2, y2` in [0, 1] of the screen and `labels` as `(n,)` class indices (-1 for a box no prediction is charged for); meta holds the screen's `id`, its original `size`, for files its `path`, and for labelled screens the kind of `screen`, each box's picture `styles` and the `scope` of classes the labels cover (`units` or `buildings`).
 Sample = tuple[torch.Tensor, dict[str, torch.Tensor], int, dict[str, Any]]
 Batch = tuple[torch.Tensor, list[dict[str, torch.Tensor]], torch.Tensor, list[dict[str, Any]]]
 
@@ -69,6 +71,11 @@ class SyntheticScreens(Dataset[Sample]):
         screen: Screen layout probabilities.
         seed: When set, sample `i` is the same picture every time (a fixed validation set).
         augment: Whether to add colour jitter on top of the renderer.
+        buildings: The building classes; with `buildings_dir`, the battlefield becomes a synthetic home village whose buildings are boxed.
+        buildings_dir: The buildings folder's version directory.
+        hud: The HUD real battle screens share (`build_hud`), laid over the village's battle screens.
+        editor_ground: The empty layout-editor screen, whose floor some villages stand on.
+        village: Village layout ranges and probabilities.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -84,6 +91,11 @@ class SyntheticScreens(Dataset[Sample]):
         screen: ScreenConfig | None = None,
         seed: int | None = None,
         augment: bool = True,
+        buildings: Sequence[Building] = (),
+        buildings_dir: str | Path | None = None,
+        hud: np.ndarray | None = None,
+        editor_ground: str | Path | None = None,
+        village: VillageConfig | None = None,
     ) -> None:
         self.units = list(units)
         self.icons_dir = Path(icons_dir)
@@ -96,6 +108,11 @@ class SyntheticScreens(Dataset[Sample]):
         self.screen = screen or ScreenConfig()
         self.seed = seed
         self.augment = augment
+        self.buildings = list(buildings)
+        self.buildings_dir = Path(buildings_dir) if buildings_dir else None
+        self.hud = hud
+        self.editor_ground = Path(editor_ground) if editor_ground else None
+        self.village = village or VillageConfig()
         self._renderer: ScreenRenderer | None = None
         self._rng: np.random.Generator | None = None
         self._jitter = v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.25)
@@ -122,8 +139,15 @@ class SyntheticScreens(Dataset[Sample]):
                 backgrounds.append(rgb)
             cards = CardRenderer(list(icons.values()), (), self.fonts, self.synth)
             reuse = 0.0 if self.seed is not None else 0.75
+            village = None
+            if self.buildings and self.buildings_dir is not None:
+                editor = None
+                if self.editor_ground is not None and self.editor_ground.is_file():
+                    with Image.open(self.editor_ground) as im:
+                        editor = im.convert("RGBA")
+                village = VillageRenderer(self.buildings_dir, self.buildings, editor, self.village)
             self._renderer = ScreenRenderer(
-                self.units, icons, cards, backgrounds, self.screen, reuse
+                self.units, icons, cards, backgrounds, self.screen, reuse, village, self.hud
             )
         return self._renderer
 
@@ -214,6 +238,7 @@ class BattleScreens(Dataset[Sample]):
             "path": str(path),
             "screen": "battle",
             "styles": ["battle"] * len(labels),
+            "scope": "units",
         }
         return image, _target(boxes, labels, size), WORLDS.index(world), meta
 
@@ -221,20 +246,30 @@ class BattleScreens(Dataset[Sample]):
 class LabelledScreens(Dataset[Sample]):
     """Real screens of any kind with every unit picture on them boxed by hand.
 
-    `labels.json` in `exams_dir` lists `screens`, each with its `file` under `frames/`, its kind of `screen` (such as `army` or `donate`), its village (`world`) and its `boxes`: a `box` in the screen's pixels, the `unit`'s English name, and the picture's `style`. A box whose unit is not among the classes, or is `null`, has label -1, so a prediction on it is neither right nor false.
+    `labels.json` in `exams_dir` lists `screens`, each with its `file` under `frames/`, its kind of `screen` (such as `army` or `donate`), its village (`world`) and its `boxes`: a `box` in the screen's pixels, the `unit`'s English name (for buildings, the class id such as `Cannon_13`), and the picture's `style`. A box whose unit is not among the classes, or is `null`, has label -1, so a prediction on it is neither right nor false.
 
     Args:
         exams_dir: Directory holding `labels.json` and `frames/`.
         units: The classes; a label names a unit by its world and English name.
         image_size: Output `(height, width)`.
+        buildings: The building classes; given, the labels name buildings by class id instead of units.
     """
 
     def __init__(
-        self, exams_dir: str | Path, units: Sequence[Unit], image_size: Sequence[int]
+        self,
+        exams_dir: str | Path,
+        units: Sequence[Unit],
+        image_size: Sequence[int],
+        buildings: Sequence[Building] = (),
     ) -> None:
         root = Path(exams_dir)
         self.image_size = tuple(int(s) for s in image_size)
-        lookup = {(u.world, u.en): u.index for u in units}
+        self.scope = "buildings" if buildings else "units"
+        lookup = (
+            {(b.world, b.class_id): b.index for b in buildings}
+            if buildings
+            else {(u.world, u.en): u.index for u in units}
+        )
         listing = json.loads((root / "labels.json").read_text(encoding="utf-8"))
         self.items: list[dict[str, Any]] = []
         for screen in listing["screens"]:
@@ -272,6 +307,7 @@ class LabelledScreens(Dataset[Sample]):
             "path": str(item["path"]),
             "screen": item["screen"],
             "styles": item["styles"],
+            "scope": self.scope,
         }
         target = _target(item["boxes"], item["labels"], size)
         return image, target, WORLDS.index(item["world"]), meta

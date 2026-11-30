@@ -1,0 +1,192 @@
+from pathlib import Path
+
+from PIL import Image
+import numpy as np
+import pytest
+
+from coc_vision.data.components.units import load_units
+from coc_vision.data.unit_icon_datamodule import UnitIconDataModule
+from coc_vision.data.components.screen_synth import BAND_TOP, ScreenConfig
+from coc_vision.data.components.village_synth import (
+    VillageConfig,
+    VillageRenderer,
+    build_hud,
+    load_buildings,
+)
+from coc_vision.data.components.unit_icon_datasets import LabelledScreens, SyntheticScreens
+
+
+def _buildings_dir(root: Path) -> Path:
+    return root / "buildings" / "19.32.4"
+
+
+def test_classes_are_the_home_village_buildings(coc_village_dir: Path) -> None:
+    """Every day building class becomes a class after the units, its variants its pictures; walls, traps, obstacles, decorations and the builder base do not."""
+    classes = load_buildings(_buildings_dir(coc_village_dir), first_index=10)
+    assert [b.class_id for b in classes] == [
+        "Cannon_1-2",
+        "Cannon_3",
+        "Town_Hall_1",
+        "Builders_Hut_1",
+    ]
+    assert [b.index for b in classes] == [10, 11, 12, 13]
+    assert len(classes[0].pictures) == 2
+    assert classes[0].label == "Cannon 1-2"
+    assert classes[1].to_dict()["key"] == "day/Cannon_3"
+
+
+def test_buildings_stand_on_the_lattice_inside_the_buildable_square(coc_village_dir: Path) -> None:
+    """A building's box is its footprint's diamond at the screen's tile size, and every footprint lies inside lines 3 to 47 of the map."""
+    folder = _buildings_dir(coc_village_dir)
+    classes = load_buildings(folder, first_index=10)
+    sizes = {b.index: b.footprint[0] for b in classes}
+    config = VillageConfig(tile_px=(26.0, 26.0), centre_x=(800.0, 800.0), centre_y=(450.0, 450.0))
+    renderer = VillageRenderer(folder, classes, config=config)
+    found = 0
+    for seed in range(4):
+        _, boxes, labels = renderer.render(np.random.default_rng(seed))
+        assert set(labels.tolist()) <= set(sizes) | {-1}
+        for (x1, y1, x2, y2), label in zip(boxes.tolist(), labels.tolist(), strict=True):
+            if label < 0 or x1 <= 0 or y1 <= 0 or x2 >= 1600 or y2 >= 900:
+                continue
+            n = sizes[label]
+            assert x2 - x1 == pytest.approx(n * 26, abs=3)
+            assert y2 - y1 == pytest.approx(n * 19.5, abs=3)
+            # The map's centre is at (800, 450), and the 44-tile square is a diamond 22 tiles to each corner: both corners of the footprint's diamond lie in it.
+            cx, cy = abs(x1 + x2 - 1600) / 2, abs(y1 + y2 - 900) / 2
+            half_w, half_h = 22 * 26, 22 * 19.5
+            assert (cx + (x2 - x1) / 2) / half_w + cy / half_h <= 1.02
+            assert cx / half_w + (cy + (y2 - y1) / 2) / half_h <= 1.02
+            found += 1
+    assert found > 40
+
+
+def test_a_building_under_the_cover_is_not_charged_for(coc_village_dir: Path) -> None:
+    """With the whole screen covered, no building keeps a class: what still shows is a box no detection is charged for."""
+    folder = _buildings_dir(coc_village_dir)
+    renderer = VillageRenderer(folder, load_buildings(folder))
+    cover = np.ones((900, 1600), bool)
+    _, boxes, labels = renderer.render(np.random.default_rng(0), cover=cover)
+    assert len(boxes)
+    assert (labels == -1).all()
+
+
+def test_a_village_without_buildings_boxes_nothing(coc_village_dir: Path) -> None:
+    """Menu and builder base screens draw the village's ground and clutter but no building."""
+    folder = _buildings_dir(coc_village_dir)
+    renderer = VillageRenderer(folder, load_buildings(folder))
+    screen, boxes, labels = renderer.render(np.random.default_rng(0), buildings=False)
+    assert screen.size == (1600, 900)
+    assert boxes.shape == (0, 4)
+    assert labels.shape == (0,)
+
+
+def test_the_hud_is_what_every_frame_shares(tmp_path: Path) -> None:
+    """Pixels that stay the same across frames make the HUD; the village under it and the card row's band do not."""
+    rng = np.random.default_rng(0)
+    paths = []
+    for k in range(8):
+        frame = rng.integers(0, 256, (900, 1600, 3), dtype=np.uint8)
+        frame[10:60, 20:220] = (230, 40, 40)  # a button
+        frame[800:850, 20:220] = (40, 230, 40)  # inside the card row's band
+        paths.append(tmp_path / f"{k}.png")
+        Image.fromarray(frame).save(paths[-1])
+    hud = build_hud(paths)
+    assert hud.shape == (900, 1600, 4)
+    assert (hud[10:60, 20:220, 3] == 255).all()
+    assert hud[10:60, 20:220, :3].tolist()[0][0] == [230, 40, 40]
+    assert hud[300:600, 300:1300, 3].mean() < 0.05 * 255
+    assert not hud[BAND_TOP:, :, 3].any()
+
+
+def test_day_battle_screens_box_buildings_and_cards(coc_village_dir: Path) -> None:
+    """A day battle screen boxes the village's buildings and the card row's units; a menu screen boxes only units."""
+    icons_dir = coc_village_dir / "icons" / "19.32.4"
+    units = load_units(icons_dir)
+    folder = _buildings_dir(coc_village_dir)
+    buildings = load_buildings(folder, first_index=len(units))
+
+    def screens(p_menu: float) -> SyntheticScreens:
+        return SyntheticScreens(
+            units,
+            icons_dir,
+            length=6,
+            image_size=(160, 288),
+            screen=ScreenConfig(p_menu=p_menu),
+            seed=1,
+            buildings=buildings,
+            buildings_dir=folder,
+        )
+
+    battle, menu = screens(0.0), screens(1.0)
+    building_boxes = unit_boxes = 0
+    for i in range(len(battle)):
+        _, target, world, _ = battle[i]
+        labels = target["labels"]
+        if world == 0:
+            building_boxes += int((labels >= len(units)).sum())
+        else:
+            assert not (labels >= len(units)).any()
+        unit_boxes += int(((labels >= 0) & (labels < len(units))).sum())
+        assert not (menu[i][1]["labels"] >= len(units)).any()
+    assert building_boxes > 10
+    assert unit_boxes > 0
+
+
+def test_building_exams_name_buildings_by_class(coc_village_dir: Path) -> None:
+    """Village exam screens name each building by its class id and say they cover buildings only."""
+    units = load_units(coc_village_dir / "icons" / "19.32.4")
+    buildings = load_buildings(_buildings_dir(coc_village_dir), first_index=len(units))
+    exams = LabelledScreens(coc_village_dir / "building_exams", units, (160, 288), buildings)
+    _, target, world, meta = exams[0]
+    hall = next(b.index for b in buildings if b.class_id == "Town_Hall_1")
+    assert target["labels"].tolist() == [hall, -1]
+    assert world == 0
+    assert meta["scope"] == "buildings"
+    assert meta["styles"] == ["4x4", "2x2"]
+
+
+def test_the_datamodule_adds_building_classes_and_keeps_exams_out_of_the_hud(
+    coc_village_dir: Path,
+) -> None:
+    """Building classes follow the units in the label map, and the HUD is never cut from a building exam's screen or a night screen."""
+    data = UnitIconDataModule(
+        icons_dir=str(coc_village_dir / "icons" / "19.32.4"),
+        buildings_dir=str(_buildings_dir(coc_village_dir)),
+        building_exams_dir=str(coc_village_dir / "building_exams"),
+        hud_dirs=[
+            str(coc_village_dir / "cardrec" / "frames"),
+            str(coc_village_dir / "building_exams" / "frames"),
+        ],
+    )
+    units = len(load_units(coc_village_dir / "icons" / "19.32.4"))
+    assert data.num_classes == units + 4
+    classes = data.labels["classes"]
+    assert [c["kind"] for c in classes[units:]] == ["building"] * 4
+    assert [p.stem for p in data._hud_frames()] == ["screen-day"]
+
+
+def test_a_building_is_hidden_by_the_hud_only_when_the_hud_is_laid(coc_village_dir: Path) -> None:
+    """A HUD covering the whole screen leaves no building charged when laid, and covers nothing when left off."""
+    icons_dir = coc_village_dir / "icons" / "19.32.4"
+    units = load_units(icons_dir)
+    folder = _buildings_dir(coc_village_dir)
+    buildings = load_buildings(folder, first_index=len(units))
+    hud = np.full((900, 1600, 4), 255, np.uint8)
+
+    def charged(p_hud: float) -> int:
+        screens = SyntheticScreens(
+            units,
+            icons_dir,
+            length=4,
+            image_size=(160, 288),
+            screen=ScreenConfig(p_menu=0.0, p_hud=p_hud),
+            seed=1,
+            buildings=buildings,
+            buildings_dir=folder,
+            hud=hud,
+        )
+        return sum(int((screens[i][1]["labels"] >= len(units)).sum()) for i in range(len(screens)))
+
+    assert charged(1.0) == 0
+    assert charged(0.0) > 10
