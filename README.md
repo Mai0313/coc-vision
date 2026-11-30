@@ -51,13 +51,14 @@ data/coc/
 │   └── backgrounds/                empty-village screens
 ├── synthetic/                      synthetic screens drawn by this repository, regenerable
 │   └── <name>/                     one synthetic screen set
+├── pseudo/<name>/                  real screens labelled by a checkpoint, for training
 └── exams/                          real screens with labels, irreplaceable
     ├── battle_cards/               real battle cards with their labels
     ├── menus/                      labelled screens for testing the detector
     └── villages/                   labelled village screens for testing the building classes
 ```
 
-Four groups, by where the data comes from. `art/` is cut from the game's own files and can be regenerated. `screens/` holds real screens nobody labelled. `exams/` holds real screens with labels, made by hand or by an agent: it cannot be regenerated, so back it up. `synthetic/` holds screen sets this repository drew from `art/` and `screens/`; each records how to draw it again.
+Five groups, by where the data comes from. `art/` is cut from the game's own files and can be regenerated. `screens/` holds real screens nobody labelled. `exams/` holds real screens with labels, made by hand or by an agent: it cannot be regenerated, so back it up. `synthetic/` holds screen sets this repository drew from `art/` and `screens/`; each records how to draw it again. `pseudo/` holds screens from `screens/` labelled by a trained checkpoint, regenerable from both.
 
 `paths.coc_data_dir` relocates the whole folder. Set it once per machine in `configs/local/default.yaml` (ignored by git), or pass it for one run:
 
@@ -149,6 +150,21 @@ uv run --no-sync synthesize name=village-a count=2000             # 6 worker pro
 uv run --no-sync synthesize name=village-a count=20000 workers=12  # adds the screens it lacks
 ```
 
+### `pseudo/<name>/`
+
+```text
+pseudo/<name>/
+├── pseudo.json   the checkpoint, thresholds, regions and screen glob it was labelled with
+├── train/        labels.json and frames/, in the format of exams/villages/
+└── val/          the same, for choosing a checkpoint
+```
+
+Real day village screens labelled by `pseudo_label` with a detector checkpoint. A building detection whose final score reaches `keep_score` (0.7) is a box with its `class_id` and `key`; any other detection whose final or centre score reaches `ignore_score` (0.3), unit pictures included, is a box with `unit` and `key` null and `style` `ignore`, as is each of `ignore_regions` (by default the card row, `[0, 728, 1600, 900]`, which shows the scout's own army on every scout screen). Each box also carries the detection's `score`. `val_count` screens (50) picked by `seed` go to `val/`, the rest to `train/`, hard-linked from where they were read. A screen that is also under `exams/`, by file name or by content, is refused, and so is an existing folder.
+
+```bash
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+```
+
 ### Where it comes from
 
 | Folder                                                   | Producer                                                            | Needs                                                                                                                                                                   |
@@ -159,6 +175,7 @@ uv run --no-sync synthesize name=village-a count=20000 workers=12  # adds the sc
 | `exams/battle_cards/`, `exams/menus/`, `exams/villages/` | labelled by hand or by an agent                                     | cannot be regenerated                                                                                                                                                   |
 | `screens/backgrounds/`                                   | screenshots of an empty village, kept by hand                       | cannot be regenerated                                                                                                                                                   |
 | `synthetic/<name>/`                                      | `uv run --no-sync synthesize name=<name> count=<n>`                 | `art/` and `screens/`; drawn again from its `set.json`                                                                                                                  |
+| `pseudo/<name>/`                                         | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<name>`        | a trained village detector checkpoint and `screens/scout/day/`                                                                                                          |
 
 `icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and `exams/` keep working. `exams/` cannot be regenerated, so back it up, and `screens/backgrounds/` too, which is kept by hand; `art/` can be regenerated.
 
@@ -273,13 +290,62 @@ No source gives where buildings stand on real screens, so it trains only on synt
 It is tested on the unit exams as before, each screen charged only for unit pictures, and on `exams/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
 ```bash
-uv run --no-sync train experiment=village data.num_workers=24
+uv run --no-sync train experiment=village
 uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
 uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
+`experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and keep the checkpoint with the best `val/right` over `pseudo/scout-v1/val/`, the share of its labelled buildings found right at the score threshold, charged for buildings only. `village_v2b` adds `pseudo/scout-v1/train/` as `real_share` (0.3) of every batch; the two differ in nothing else. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. No folder under `exams/` is read, and neither runs the test step: the exams are scored with `evaluate` as above.
+
+```bash
+uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+```
+
 The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 631 logits per row. The label map lists the units, then the buildings: a building's entry has `kind: building`, its `class_id`, `levels` and `footprint`. Every building class is a `day` class, so on a builder base screen none can win.
+
+### From data to a validated model
+
+The whole path runs from this repository and `data/coc/` alone. Every step reads only `data/coc/` and the checkpoint path it is given, and writes its run under `logs/<task>/runs/<date>_<time>/` (`paths.log_dir`).
+
+1. **Supply `data/coc/`.** It is git-ignored, so each machine fills it: `art/icons/<game version>/`, `art/buildings/<game version>/` and `screens/scout/day/` come from `ai_coc dataset icons`, `ai_coc dataset buildings` and `ai_coc dataset scout` (see [Where it comes from](#where-it-comes-from)); `exams/` and `screens/backgrounds/` are kept by hand and cannot be regenerated. Point `paths.coc_data_dir` at it if it lives elsewhere.
+
+2. **Install** with the GPU and ONNX extras:
+
+    ```bash
+    uv sync --extra cu132 --extra onnx --all-groups
+    ```
+
+3. **Draw a synthetic set** into `synthetic/<name>/`:
+
+    ```bash
+    uv run --no-sync synthesize name=village-a count=20000
+    ```
+
+4. **Label real screens with a checkpoint** into `pseudo/<name>/train/` and `pseudo/<name>/val/`: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also exams are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains,.
+
+    ```bash
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+    ```
+
+5. **Train** `village_v2a` (synthetic screens only) or `village_v2b` (plus the labelled real screens). Each runs its 8 epochs and writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on `pseudo/scout-v1/val/`, and `checkpoints/last.ckpt`. The validation labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on `val/right` and buildings it missed count for nothing there; only the exams show them:
+
+    ```bash
+    uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt
+    ```
+
+6. **Score the exams** (`exams/battle_cards/`, `exams/menus/`, `exams/villages/`), which no earlier step reads. The run writes `detect_report.json` (counts at `model.score_threshold`, 0.7, per class, per footprint and by building type) and `detect_review.png`; `model.score_threshold=0.3` counts at 0.3 instead:
+
+    ```bash
+    uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt
+    ```
+
+7. **Export** to ONNX, with the label map written beside it as `<name>.labels.json`:
+
+    ```bash
+    uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoints/epoch_005.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+    ```
 
 ## Training
 

@@ -1,0 +1,12 @@
+# @package _global_
+
+# village_v2a, with real scout screens labelled by `pseudo_label` in every training batch:
+# uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+
+defaults:
+  - village_v2a
+
+tags: ["village", "v2b"]
+
+data:
+  real_dir: ${paths.coc_data_dir}/pseudo/scout-v1/train
