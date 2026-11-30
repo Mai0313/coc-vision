@@ -6,7 +6,8 @@ from pathlib import Path
 from torch.utils.data import DataLoader, ConcatDataset
 
 from coc_vision.data.unit_icon_datamodule import UnitIconDataModule
-from coc_vision.data.components.screen_files import ScreenFiles, MixedBatches, lower_priority
+from coc_vision.utils.priority import lower_priority
+from coc_vision.data.components.screen_files import ScreenFiles, MixedBatches
 from coc_vision.data.components.unit_icon_datasets import collate_screens
 
 if TYPE_CHECKING:

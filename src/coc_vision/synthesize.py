@@ -6,10 +6,8 @@ The set is a folder holding `frames/<index>.jpg`, `labels.json` in the format of
 from __future__ import annotations
 
 import os
-import sys
 import json
 import time
-import ctypes
 import signal
 from typing import TYPE_CHECKING, Any, cast
 from pathlib import Path
@@ -23,6 +21,7 @@ import torch
 from omegaconf import OmegaConf
 
 from coc_vision.utils import RankedLogger, setup_project_root
+from coc_vision.utils.priority import lower_priority
 from coc_vision.data.components.village_synth import build_hud
 
 if TYPE_CHECKING:
@@ -38,16 +37,6 @@ log = RankedLogger(__name__, rank_zero_only=True)
 
 # Settings that change what the screens look like; a resumed set must keep them. `count` may grow.
 _FIXED = ("seed", "image_size", "quality", "data", "classes", "commit")
-_BELOW_NORMAL_PRIORITY_CLASS = 0x4000
-
-
-def _lower_priority() -> None:
-    """Run this process, and the processes it starts, below normal priority."""
-    if sys.platform == "win32":
-        kernel32 = ctypes.windll.kernel32
-        kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), _BELOW_NORMAL_PRIORITY_CLASS)
-    else:
-        os.nice(10)
 
 
 def _commit() -> str | None:
@@ -85,7 +74,7 @@ _classes: list[dict[str, Any]] = []
 
 def _init_worker(screens: SyntheticScreens, classes: list[dict[str, Any]]) -> None:
     global _screens, _classes  # noqa: PLW0603
-    _lower_priority()
+    lower_priority()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     torch.set_num_threads(1)
     _screens = screens

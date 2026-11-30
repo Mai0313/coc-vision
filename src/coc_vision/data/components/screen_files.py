@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import json
-import ctypes
 from typing import TYPE_CHECKING, Any
 from pathlib import Path
 
@@ -24,21 +21,8 @@ if TYPE_CHECKING:
 
     from coc_vision.data.components.unit_icon_datasets import Sample
 
-_BELOW_NORMAL_PRIORITY_CLASS = 0x4000
 # Least share of a box the crop has to keep for the box to stay labelled; a box cut further is one nobody is charged for.
 _MIN_KEPT = 0.5
-
-
-def lower_priority(_worker_id: int = 0) -> None:
-    """Run the calling process below normal priority; a `worker_init_fn` for loader workers."""
-    if sys.platform == "win32":
-        kernel32 = ctypes.windll.kernel32
-        # The handle is pointer-sized; returned as ctypes' default int it is cut to 32 bits and rejected.
-        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-        handle = ctypes.c_void_p(kernel32.GetCurrentProcess())
-        kernel32.SetPriorityClass(handle, _BELOW_NORMAL_PRIORITY_CLASS)
-    else:
-        os.nice(10)
 
 
 class ScreenFiles(Dataset["Sample"]):
