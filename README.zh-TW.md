@@ -296,7 +296,7 @@ uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` 與 `experiment=village_v2b` 只從檔案訓練，不畫任何畫面：從每次執行在 `model.init_weights` 指定的 checkpoint 權重開始（`null` 則只從 ImageNet backbone 開始），照原樣讀取 `data.synthetic_dirs` 裡的合成集，並依 `pseudo/scout-v1/val/` 上只算建築的 `val/right`（其標註建築在分數門檻下被找對的比例）選 checkpoint 與提早停止。`village_v2b` 另外讓 `pseudo/scout-v1/train/` 佔每個 batch 的 `real_share`（0.3），兩者沒有其他差別。沒有類別的框在那裡什麼都不教，既不教有建築也不教沒有。訓練畫面在載入時加上劣化與色彩抖動，真實畫面另外隨機放大最多 `real_zoom`（1.25）倍；6 個 loader worker 以低於一般的優先權執行。不讀 `exams/` 底下的任何資料夾，兩者也都不跑測試步驟：exams 照上面用 `evaluate` 評分。
+`experiment=village_v2a` 與 `experiment=village_v2b` 只從檔案訓練，不畫任何畫面：從每次執行在 `model.init_weights` 指定的 checkpoint 權重開始（`null` 則只從 ImageNet backbone 開始），照原樣讀取 `data.synthetic_dirs` 裡的合成集，並依 `pseudo/scout-v1/val/` 上只算建築的 `val/right`（其標註建築在分數門檻下被找對的比例）保留 checkpoint。`village_v2b` 另外讓 `pseudo/scout-v1/train/` 佔每個 batch 的 `real_share`（0.3），兩者沒有其他差別。沒有類別的框在那裡什麼都不教，既不教有建築也不教沒有。訓練畫面在載入時加上劣化與色彩抖動，真實畫面另外隨機放大最多 `real_zoom`（1.25）倍；6 個 loader worker 以低於一般的優先權執行。不讀 `exams/` 底下的任何資料夾，兩者也都不跑測試步驟：exams 照上面用 `evaluate` 評分。
 
 ```bash
 uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
@@ -323,13 +323,13 @@ uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_
     uv run --no-sync synthesize name=village-a count=20000
     ```
 
-4. **用 checkpoint 標註真實畫面**到 `pseudo/<名稱>/train/` 與 `pseudo/<名稱>/val/`：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框；同時是 exam 的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`，或來自第 5 步加上 `model.init_weights=null`。
+4. **用 checkpoint 標註真實畫面**到 `pseudo/<名稱>/train/` 與 `pseudo/<名稱>/val/`：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框；同時是 exam 的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`。
 
     ```bash
     uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
     ```
 
-5. **訓練** `village_v2a`（只有合成畫面）或 `village_v2b`（再加上標註過的真實畫面）。兩者都寫出 `checkpoints/epoch_<n>.ckpt`（在 `pseudo/scout-v1/val/` 上 `val/right` 最好的 epoch）與 `checkpoints/last.ckpt`：
+5. **訓練** `village_v2a`（只有合成畫面）或 `village_v2b`（再加上標註過的真實畫面）。兩者都跑完 8 個 epoch，寫出 `checkpoints/epoch_<n>.ckpt`（在 `pseudo/scout-v1/val/` 上 `val/right` 最好的 epoch）與 `checkpoints/last.ckpt`。驗證標註就是標註用 checkpoint 自己有把握的偵測，所以那個 checkpoint 在 `val/right` 上約為 1.0，它漏掉的建築在那裡不算分，只有 exams 看得到：
 
     ```bash
     uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt

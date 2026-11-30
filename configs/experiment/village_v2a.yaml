@@ -25,15 +25,12 @@ trainer:
   max_epochs: 8
   precision: bf16-mixed
 
-# val/map50 on screens labelled by v1 starts at about 1.0 and cannot rank checkpoints; the share of their labelled buildings found right at the score threshold moves
+# The validation screens' labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on val/map50 and val/right alike and a model starting from it cannot rise above it there; val/right keeps the epoch that agrees with it most, and no run stops early on it.
 callbacks:
   model_checkpoint:
     monitor: "val/right"
     mode: "max"
-  early_stopping:
-    monitor: "val/right"
-    mode: "max"
-    patience: 2
+  early_stopping: null
 
 # the exams are scored apart, with `evaluate data=village model=detect_village ckpt_path=...`
 test: False

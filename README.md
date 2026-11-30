@@ -296,7 +296,7 @@ uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and choose the checkpoint and stop early on `val/right` over `pseudo/scout-v1/val/`, the share of its labelled buildings found right at the score threshold, charged for buildings only. `village_v2b` adds `pseudo/scout-v1/train/` as `real_share` (0.3) of every batch; the two differ in nothing else. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. No folder under `exams/` is read, and neither runs the test step: the exams are scored with `evaluate` as above.
+`experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and keep the checkpoint with the best `val/right` over `pseudo/scout-v1/val/`, the share of its labelled buildings found right at the score threshold, charged for buildings only. `village_v2b` adds `pseudo/scout-v1/train/` as `real_share` (0.3) of every batch; the two differ in nothing else. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. No folder under `exams/` is read, and neither runs the test step: the exams are scored with `evaluate` as above.
 
 ```bash
 uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
@@ -323,13 +323,13 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
     uv run --no-sync synthesize name=village-a count=20000
     ```
 
-4. **Label real screens with a checkpoint** into `pseudo/<name>/train/` and `pseudo/<name>/val/`: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also exams are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains, or from step 5 with `model.init_weights=null`.
+4. **Label real screens with a checkpoint** into `pseudo/<name>/train/` and `pseudo/<name>/val/`: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also exams are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains,.
 
     ```bash
     uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
     ```
 
-5. **Train** `village_v2a` (synthetic screens only) or `village_v2b` (plus the labelled real screens). Each writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on `pseudo/scout-v1/val/`, and `checkpoints/last.ckpt`:
+5. **Train** `village_v2a` (synthetic screens only) or `village_v2b` (plus the labelled real screens). Each runs its 8 epochs and writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on `pseudo/scout-v1/val/`, and `checkpoints/last.ckpt`. The validation labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on `val/right` and buildings it missed count for nothing there; only the exams show them:
 
     ```bash
     uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt
