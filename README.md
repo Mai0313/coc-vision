@@ -43,14 +43,19 @@ Everything the models train and test on lives in one folder, `data/coc/`, and th
 
 ```text
 data/coc/
-├── icons/<game version>/      card pictures, one transparent PNG per unit
-├── buildings/<game version>/  village-map pictures of every building, wall, trap, obstacle and decoration
-├── cardrec/                   real battle cards with their labels
-├── scout/day/                 real screens of other players' home villages
-├── icon_exams/                labelled screens for testing the detector
-├── building_exams/            labelled village screens for testing the building classes
-└── backgrounds/               empty-village screens
+├── art/                            from the game's own files, regenerable
+│   ├── icons/<game version>/       card pictures, one transparent PNG per unit
+│   └── buildings/<game version>/   village-map pictures of every building, wall, trap, obstacle and decoration
+├── screens/                        real screens, unlabelled
+│   ├── scout/day/                  real screens of other players' home villages
+│   └── backgrounds/                empty-village screens
+└── exams/                          real screens with labels, irreplaceable
+    ├── battle_cards/               real battle cards with their labels
+    ├── menus/                      labelled screens for testing the detector
+    └── villages/                   labelled village screens for testing the building classes
 ```
+
+Three groups, by where the data comes from. `art/` is cut from the game's own files and can be regenerated. `screens/` holds real screens nobody labelled. `exams/` holds real screens with labels, made by hand or by an agent: it cannot be regenerated, so back it up.
 
 `paths.coc_data_dir` relocates the whole folder. Set it once per machine in `configs/local/default.yaml` (ignored by git), or pass it for one run:
 
@@ -60,12 +65,12 @@ paths:
   coc_data_dir: D:/coc-data
 ```
 
-Picture paths in every manifest are relative to the folder holding that manifest. `world` is `day` (home village) or `night` (builder base). The data configs point `icons_dir` at the version folder (`icons/19.32.4`); after a game update, regenerate the folder and change that version.
+Picture paths in every manifest are relative to the folder holding that manifest. `world` is `day` (home village) or `night` (builder base). The data configs point `icons_dir` at the version folder (`art/icons/19.32.4`); after a game update, regenerate the folder and change that version.
 
-### `icons/<game version>/`
+### `art/icons/<game version>/`
 
 ```text
-icons/19.32.4/
+art/icons/19.32.4/
 ├── manifest.json
 ├── overview.png      every icon on one sheet
 ├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
@@ -74,10 +79,10 @@ icons/19.32.4/
 
 `manifest.json` holds `game_version` and `icons`, one entry per picture (152 for 19.32.4): `file`, `world`, `kind` (`troops`, `super_troops`, `spells`, `siege_machines`, `heroes` or `event`), `ability` (true for a hero's ability icon, which shares its hero's class), `name`, `en` and `zh` (names from the game's tables), `data_id` and `export` (the game's own name for the picture). The classes are the units, a hero and its ability icon counting as one: 144 of them.
 
-### `buildings/<game version>/`
+### `art/buildings/<game version>/`
 
 ```text
-buildings/19.32.4/
+art/buildings/19.32.4/
 ├── manifest.json
 ├── overview.png      one picture of each class
 └── day|night/<kind>/<Name>/<class_id>__<variant>.png
@@ -87,10 +92,10 @@ Transparent PNGs of every building as the village map draws it, at the game's ow
 
 `variant` is `base` for the plain picture. A defence that aims has `turret00` to `turret15` (16 directions) and, with a second mode, `alt_base` and `alt_turret00` to `alt_turret15`; a mine or storage has `empty`, `half` and `full`; wall pieces are `post`, `link1` to `link3` and `corner*`. The [village detector](#village-detector) draws its synthetic village screens from this folder.
 
-### `cardrec/`
+### `exams/battle_cards/`
 
 ```text
-cardrec/
+exams/battle_cards/
 ├── cards.json   [{card, frame, box, world, centre, ...}]
 ├── truth.json   {card id: the unit's English name}
 ├── cards/       <card id>.png, the card crops (112 x 153)
@@ -99,39 +104,39 @@ cardrec/
 
 `box` is `[x1, y1, x2, y2]` in the battle screen's pixels and `centre` the card's centre x. The frames also serve as battlefield behind synthetic cards, and are the detector's must-pass test. An optional `frames/worlds.tsv` names a screen's village (the file name without its extension, a tab, `day` or `night`); screens it leaves out count as `day`.
 
-### `scout/day/`
+### `screens/scout/day/`
 
 Unlabelled 1600 x 900 PNG screens of opponents' home villages, one file each. The detector's synthetic screens borrow their battlefield.
 
-### `icon_exams/`
+### `exams/menus/`
 
 ```text
-icon_exams/
+exams/menus/
 ├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
 └── frames/       the screens
 ```
 
 `screen` is the kind of screen (`army`, `donate` and so on), `box` is `[x1, y1, x2, y2]` in pixels, `unit` the English unit name or null for a box nobody is charged for, and `style` how the picture is drawn.
 
-### `building_exams/`
+### `exams/villages/`
 
-The same layout as `icon_exams/`, for real home village battle or scout screens of different villages with every building boxed. `unit` holds the building's `class_id` from the buildings manifest (such as `Cannon_13`), or null for a building too hidden to charge a detector for; `screen` is `village` and `style` the footprint (`2x2`, `3x3` or `4x4`). A box spans what shows of the building's picture, clipped where the HUD or the card row covers it. Walls, traps, obstacles and decorations are not boxed.
+The same layout as `exams/menus/`, for real home village battle or scout screens of different villages with every building boxed. `unit` holds the building's `class_id` from the buildings manifest (such as `Cannon_13`), or null for a building too hidden to charge a detector for; `screen` is `village` and `style` the footprint (`2x2`, `3x3` or `4x4`). A box spans what shows of the building's picture, clipped where the HUD or the card row covers it. Walls, traps, obstacles and decorations are not boxed.
 
-### `backgrounds/`
+### `screens/backgrounds/`
 
 Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on; the village detector lays its floor (between the editor's buttons and above its tray) under some synthetic villages and reads no other file here.
 
 ### Where it comes from
 
-| Folder                                       | Producer                                                    | Needs                                                                                                                                                                   |
-| -------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `icons/`                                     | `ai_coc dataset icons --dir data/coc/icons`                 | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing              |
-| `buildings/`                                 | `ai_coc dataset buildings --dir data/coc/buildings`         | the same; a few minutes                                                                                                                                                 |
-| `scout/day/`                                 | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
-| `cardrec/`, `icon_exams/`, `building_exams/` | labelled by hand or by an agent                             | cannot be regenerated                                                                                                                                                   |
-| `backgrounds/`                               | screenshots of an empty village, kept by hand               | cannot be regenerated                                                                                                                                                   |
+| Folder                                                   | Producer                                                            | Needs                                                                                                                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `art/icons/`                                             | `ai_coc dataset icons --dir data/coc/art/icons`                     | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing              |
+| `art/buildings/`                                         | `ai_coc dataset buildings --dir data/coc/art/buildings`             | the same; a few minutes                                                                                                                                                 |
+| `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
+| `exams/battle_cards/`, `exams/menus/`, `exams/villages/` | labelled by hand or by an agent                                     | cannot be regenerated                                                                                                                                                   |
+| `screens/backgrounds/`                                   | screenshots of an empty village, kept by hand                       | cannot be regenerated                                                                                                                                                   |
 
-`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and the labelled folders keep working. `cardrec/`, `icon_exams/`, `building_exams/` and `backgrounds/` cannot be regenerated, so back them up.
+`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and `exams/` keep working. `exams/` cannot be regenerated, so back it up, and `screens/backgrounds/` too, which is kept by hand; `art/` can be regenerated.
 
 ## Village Map Geometry
 
@@ -152,7 +157,7 @@ The model tells which unit a battle card shows, for both villages: one class per
 
 ### The data
 
-Training reads `icons/` (the synthetic cards) and `cardrec/` (the real cards: the test set, and the battlefield behind the synthetic ones); see [Data Format](#data-format). Training needs only `icons/`; without `cardrec/` the model is tested on synthetic cards, and without `cardrec/frames/` synthetic backgrounds are noise.
+Training reads `art/icons/` (the synthetic cards) and `exams/battle_cards/` (the real cards: the test set, and the battlefield behind the synthetic ones); see [Data Format](#data-format). Training needs only `art/icons/`; without `exams/battle_cards/` the model is tested on synthetic cards, and without `exams/battle_cards/frames/` synthetic backgrounds are noise.
 
 ### Train
 
@@ -189,12 +194,12 @@ The ONNX model takes card crops (the card's centre plus or minus 56 px, y 735 to
 
 The detector takes a whole screen and returns a box around every unit picture on it, each with its unit (the classifier's classes and label map) and a score, wherever the game draws the picture and at whatever size: the battle card row, the army editor's cards and tiles, the saved armies, the donation window, chat requests. Nothing has to cut the pictures out first. It is a single-stage, anchor-free network: a ResNet18 feature pyramid predicts, on a grid of 8 x 8 px cells, how likely each cell is a picture's centre, the box around it and the unit.
 
-It trains only on synthetic screens. Six in ten are battle screens with a row of 1 to 14 synthetic cards laid out the way the game lays them out (cards 120 to 127 px apart, a wider gap between troops, clan castle troops, siege machine, heroes and spells, a card cut off where the row scrolls past the edge, empty slots after the last card). The rest are menus: windows and panels with grids or overlapping rows of unit tiles 44 to 200 px wide, carrying the marks those screens add (a count, a level badge, an info button, a housing-space or cost band), some greyed out or faded, beside decoy tiles and small badges with no unit in them, which stand in for hero equipment and pets and are never boxed. The battlefield behind both comes from `scout/day/`.
+It trains only on synthetic screens. Six in ten are battle screens with a row of 1 to 14 synthetic cards laid out the way the game lays them out (cards 120 to 127 px apart, a wider gap between troops, clan castle troops, siege machine, heroes and spells, a card cut off where the row scrolls past the edge, empty slots after the last card). The rest are menus: windows and panels with grids or overlapping rows of unit tiles 44 to 200 px wide, carrying the marks those screens add (a count, a level badge, an info button, a housing-space or cost band), some greyed out or faded, beside decoy tiles and small badges with no unit in them, which stand in for hero equipment and pets and are never boxed. The battlefield behind both comes from `screens/scout/day/`.
 
-It is tested on real screens it never trains on: the 77 labelled battle screens in `cardrec/frames/`, the gate it must keep passing, and the screens in `icon_exams/`, each box tagged with its picture's style, so the report gives every style its own numbers.
+It is tested on real screens it never trains on: the 77 labelled battle screens in `exams/battle_cards/frames/`, the gate it must keep passing, and the screens in `exams/menus/`, each box tagged with its picture's style, so the report gives every style its own numbers.
 
 ```text
-data/coc/icon_exams/
+data/coc/exams/menus/
 ├── labels.json   each screen: its file, kind of screen, village, and boxes (box in pixels, English unit name or null for a box nobody is charged for, style)
 └── frames/       the screens
 ```
@@ -236,12 +241,12 @@ The label map's `input` and `output` sections repeat these numbers.
 
 The same network also finds the home village's buildings, each with its level: one class per look in the buildings manifest (every `kind: building`, `world: day` `class_id`, 487 for game version 19.32.4), which covers the levels in its `levels`, after the 144 unit classes. Walls, traps, obstacles, decorations and the builder base's buildings are not classes.
 
-No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `buildings/`:
+No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `art/buildings/`:
 
-- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. 40 to 120 buildings of random classes and variants (turret directions, fills, alternate modes) on legal, non-overlapping footprints inside the 44-tile square, spread out or packed toward the middle, some on a darker footprint patch; wall runs and rings with their links, obstacles mostly in the outer strip and decorations, all unboxed. No traps: an opponent's are hidden.
-- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from the real day screens in `scout/day/` and `cardrec/frames/` (whatever stays the same across them; the building exams' screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, `scout/day/` is free for testing.
+- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `screens/backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. 40 to 120 buildings of random classes and variants (turret directions, fills, alternate modes) on legal, non-overlapping footprints inside the 44-tile square, spread out or packed toward the middle, some on a darker footprint patch; wall runs and rings with their links, obstacles mostly in the outer strip and decorations, all unboxed. No traps: an opponent's are hidden.
+- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from the real day screens in `screens/scout/day/` and `exams/battle_cards/frames/` (whatever stays the same across them; the building exams' screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, `screens/scout/day/` is free for testing.
 
-It is tested on the unit exams as before, each screen charged only for unit pictures, and on `building_exams/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
+It is tested on the unit exams as before, each screen charged only for unit pictures, and on `exams/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
 ```bash
 uv run --no-sync train experiment=village data.num_workers=24

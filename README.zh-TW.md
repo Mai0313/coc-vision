@@ -43,14 +43,19 @@ PyTorch wheel 透過互斥的 extra（`cu132` 與 `cpu`）選擇，請依您的�
 
 ```text
 data/coc/
-├── icons/<遊戲版本>/      卡片圖，每個單位一張透明 PNG
-├── buildings/<遊戲版本>/  每棟建築、城牆、陷阱、障礙物與裝飾在村莊地圖上的圖
-├── cardrec/               真實戰鬥卡片與其標註
-├── scout/day/             其他玩家主村莊的真實畫面
-├── icon_exams/            測試偵測器用的標註畫面
-├── building_exams/        測試建築類別用的標註村莊畫面
-└── backgrounds/           空村莊畫面
+├── art/                    來自遊戲本身的檔案，可重新產生
+│   ├── icons/<遊戲版本>/       卡片圖，每個單位一張透明 PNG
+│   └── buildings/<遊戲版本>/   每棟建築、城牆、陷阱、障礙物與裝飾在村莊地圖上的圖
+├── screens/                真實畫面，未標註
+│   ├── scout/day/          其他玩家主村莊的真實畫面
+│   └── backgrounds/        空村莊畫面
+└── exams/                  有標註的真實畫面，無法取代
+    ├── battle_cards/       真實戰鬥卡片與其標註
+    ├── menus/              測試偵測器用的標註畫面
+    └── villages/           測試建築類別用的標註村莊畫面
 ```
+
+依資料來源分成三組。`art/` 切自遊戲本身的檔案，可以隨時重新產生。`screens/` 是沒人標註過的真實畫面。`exams/` 是有標註的真實畫面，由人工或 agent 標註，無法重新產生，請自行備份。
 
 `paths.coc_data_dir` 可以整個搬走。每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次，或單次執行傳入：
 
@@ -60,12 +65,12 @@ paths:
   coc_data_dir: D:/coc-data
 ```
 
-每個 manifest 裡的圖片路徑都相對於該 manifest 所在的資料夾。`world` 是 `day`（主村莊）或 `night`（建築大師基地）。資料設定檔把 `icons_dir` 指向版本資料夾（`icons/19.32.4`）；遊戲更新後重新產生資料夾，並改掉該版本。
+每個 manifest 裡的圖片路徑都相對於該 manifest 所在的資料夾。`world` 是 `day`（主村莊）或 `night`（建築大師基地）。資料設定檔把 `icons_dir` 指向版本資料夾（`art/icons/19.32.4`）；遊戲更新後重新產生資料夾，並改掉該版本。
 
-### `icons/<遊戲版本>/`
+### `art/icons/<遊戲版本>/`
 
 ```text
-icons/19.32.4/
+art/icons/19.32.4/
 ├── manifest.json
 ├── overview.png      所有圖示放在同一張總覽圖
 ├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
@@ -74,10 +79,10 @@ icons/19.32.4/
 
 `manifest.json` 含 `game_version` 與 `icons`，每張圖一筆（19.32.4 共 152 筆）：`file`、`world`、`kind`（`troops`、`super_troops`、`spells`、`siege_machines`、`heroes` 或 `event`）、`ability`（英雄技能圖示為 true，與其英雄同一類）、`name`、`en` 與 `zh`（取自遊戲資料表的名稱）、`data_id` 與 `export`（遊戲自己對這張圖的名稱）。類別就是單位，英雄與其技能圖示算同一類，共 144 類。
 
-### `buildings/<遊戲版本>/`
+### `art/buildings/<遊戲版本>/`
 
 ```text
-buildings/19.32.4/
+art/buildings/19.32.4/
 ├── manifest.json
 ├── overview.png      每個類別各一張
 └── day|night/<kind>/<Name>/<class_id>__<variant>.png
@@ -87,10 +92,10 @@ buildings/19.32.4/
 
 `variant` 為 `base` 表示一般圖。會瞄準的防禦建築有 `turret00` 到 `turret15`（16 個方向），有第二種模式的另有 `alt_base` 與 `alt_turret00` 到 `alt_turret15`；礦與倉庫有 `empty`、`half`、`full`；城牆零件是 `post`、`link1` 到 `link3` 與 `corner*`。[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)的合成村莊畫面就是用這個資料夾畫的。
 
-### `cardrec/`
+### `exams/battle_cards/`
 
 ```text
-cardrec/
+exams/battle_cards/
 ├── cards.json   [{card, frame, box, world, centre, ...}]
 ├── truth.json   {卡片 id: 單位英文名稱}
 ├── cards/       <卡片 id>.png，卡片切圖（112 x 153）
@@ -99,39 +104,39 @@ cardrec/
 
 `box` 是戰鬥畫面像素中的 `[x1, y1, x2, y2]`，`centre` 是卡片的中心 x。這些畫面也當作合成卡片後面的戰場背景，同時是偵測器必須通過的測試。`frames/worlds.tsv` 是選用的，用來指定畫面屬於哪座村莊（不含副檔名的檔名、一個 tab、`day` 或 `night`）；沒列出的畫面視為 `day`。
 
-### `scout/day/`
+### `screens/scout/day/`
 
 未標註的 1600 x 900 PNG，每個檔案是一個對手的主村莊畫面。偵測器的合成畫面借用其戰場區域。
 
-### `icon_exams/`
+### `exams/menus/`
 
 ```text
-icon_exams/
+exams/menus/
 ├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
 └── frames/       這些畫面
 ```
 
 `screen` 是畫面種類（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是單位英文名稱，不計入成績的框為 null，`style` 是圖片的畫法。
 
-### `building_exams/`
+### `exams/villages/`
 
-版面與 `icon_exams/` 相同，是不同村莊的真實主村莊戰鬥或偵查畫面，每棟建築都框起來。`unit` 放建築在 buildings manifest 裡的 `class_id`（如 `Cannon_13`），藏得太深而不值得要求偵測器找到的建築為 null；`screen` 是 `village`，`style` 是佔地（`2x2`、`3x3` 或 `4x4`）。框涵蓋建築圖片露出的部分，被 HUD 或卡片列遮住的地方會被切掉。城牆、陷阱、障礙物與裝飾不框。
+版面與 `exams/menus/` 相同，是不同村莊的真實主村莊戰鬥或偵查畫面，每棟建築都框起來。`unit` 放建築在 buildings manifest 裡的 `class_id`（如 `Cannon_13`），藏得太深而不值得要求偵測器找到的建築為 null；`screen` 是 `village`，`style` 是佔地（`2x2`、`3x3` 或 `4x4`）。框涵蓋建築圖片露出的部分，被 HUD 或卡片列遮住的地方會被切掉。城牆、陷阱、障礙物與裝飾不框。
 
-### `backgrounds/`
+### `screens/backgrounds/`
 
 空的主村莊整張 1600 x 900 PNG 畫面：沒有建築，沒有軍隊。`empty-base-edit-as-left.png` 是畫著格線的佈局編輯畫面，下方的 26.0 px 格寬就是在這張上量的；村莊偵測器把它的地面（按鈕之間、托盤之上的部分）墊在部分合成村莊底下，這裡沒有其他檔案會被讀取。
 
 ### 資料從哪來
 
-| 資料夾                                       | 產生方式                                                    | 需要                                                                                                                  |
-| -------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `icons/`                                     | `ai_coc dataset icons --dir data/coc/icons`                 | Windows、已開啟並裝好遊戲的 MuMu Player 12 或 LDPlayer 14（它從模擬器上讀遊戲自己的檔案）；不碰畫面，不花資源         |
-| `buildings/`                                 | `ai_coc dataset buildings --dir data/coc/buildings`         | 同上；需要幾分鐘                                                                                                      |
-| `scout/day/`                                 | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | 同上，遊戲須為 1600x900，而且它會操作遊戲：一個對手接一個對手搜尋，每次搜尋都花金幣（`--keep-gold` 設定停下來的底線） |
-| `cardrec/`、`icon_exams/`、`building_exams/` | 人工或 agent 標註                                           | 無法重新產生                                                                                                          |
-| `backgrounds/`                               | 空村莊的截圖，手動保存                                      | 無法重新產生                                                                                                          |
+| 資料夾                                                   | 產生方式                                                            | 需要                                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `art/icons/`                                             | `ai_coc dataset icons --dir data/coc/art/icons`                     | Windows、已開啟並裝好遊戲的 MuMu Player 12 或 LDPlayer 14（它從模擬器上讀遊戲自己的檔案）；不碰畫面，不花資源         |
+| `art/buildings/`                                         | `ai_coc dataset buildings --dir data/coc/art/buildings`             | 同上；需要幾分鐘                                                                                                      |
+| `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | 同上，遊戲須為 1600x900，而且它會操作遊戲：一個對手接一個對手搜尋，每次搜尋都花金幣（`--keep-gold` 設定停下來的底線） |
+| `exams/battle_cards/`、`exams/menus/`、`exams/villages/` | 人工或 agent 標註                                                   | 無法重新產生                                                                                                          |
+| `screens/backgrounds/`                                   | 空村莊的截圖，手動保存                                              | 無法重新產生                                                                                                          |
 
-`icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同一版本再跑一次會整個換掉。遊戲更新後兩個都重跑一次；`scout` 與標註資料夾不受影響。`cardrec/`、`icon_exams/`、`building_exams/` 與 `backgrounds/` 無法重新產生，請自行備份。
+`icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同一版本再跑一次會整個換掉。遊戲更新後兩個都重跑一次；`scout` 與 `exams/` 不受影響。`exams/` 無法重新產生，請自行備份，手動保存的 `screens/backgrounds/` 也一樣；`art/` 可以重新產生。
 
 ## 村莊地圖幾何
 
@@ -152,7 +157,7 @@ icon_exams/
 
 ### 資料
 
-訓練讀取 `icons/`（合成卡片）與 `cardrec/`（真實卡片：測試集，以及合成卡片後面的戰場背景），見[資料格式](#%E8%B3%87%E6%96%99%E6%A0%BC%E5%BC%8F)。訓練只需要 `icons/`；沒有 `cardrec/` 時改用合成卡片測試，沒有 `cardrec/frames/` 時合成背景改為雜訊。
+訓練讀取 `art/icons/`（合成卡片）與 `exams/battle_cards/`（真實卡片：測試集，以及合成卡片後面的戰場背景），見[資料格式](#%E8%B3%87%E6%96%99%E6%A0%BC%E5%BC%8F)。訓練只需要 `art/icons/`；沒有 `exams/battle_cards/` 時改用合成卡片測試，沒有 `exams/battle_cards/frames/` 時合成背景改為雜訊。
 
 ### 訓練
 
@@ -189,12 +194,12 @@ ONNX 模型的輸入是卡片切圖（在 1600x900 戰鬥畫面上以卡片中�
 
 偵測器的輸入是整張畫面，輸出畫面上每個單位圖片的框，各附單位（與分類器相同的類別與標籤對照）與分數，不論遊戲把圖片畫在哪裡、畫多大：戰鬥卡片列、軍隊編輯的卡片與小圖、已儲存的軍隊、增援視窗、聊天請求。不必先把圖片切出來。它是單階段、無 anchor 的網路：ResNet18 特徵金字塔在 8 x 8 px 的格子上預測每一格是圖片中心的可能性、圍住它的框與單位。
 
-訓練只用合成畫面。十張裡有六張是戰鬥畫面，依遊戲的排法放一列 1 到 14 張合成卡片（卡片間距 120 到 127 px，部隊、援軍部隊、攻城機器、英雄、法術之間留較寬的間隔，卡片列捲動超出畫面邊緣時卡片被切掉，最後一張後面有空格）。其餘是選單：視窗與面板上排著格狀或互相重疊成列的單位小圖，寬 44 到 200 px，帶著那些畫面會加的標記（數量、等級徽章、資訊按鈕、人口或費用欄），有些變灰或半透明，旁邊還有不含單位的誘餌小圖與小徽章，代替英雄裝備與寵物，一律不框。兩種畫面的背景戰場都取自 `scout/day/`。
+訓練只用合成畫面。十張裡有六張是戰鬥畫面，依遊戲的排法放一列 1 到 14 張合成卡片（卡片間距 120 到 127 px，部隊、援軍部隊、攻城機器、英雄、法術之間留較寬的間隔，卡片列捲動超出畫面邊緣時卡片被切掉，最後一張後面有空格）。其餘是選單：視窗與面板上排著格狀或互相重疊成列的單位小圖，寬 44 到 200 px，帶著那些畫面會加的標記（數量、等級徽章、資訊按鈕、人口或費用欄），有些變灰或半透明，旁邊還有不含單位的誘餌小圖與小徽章，代替英雄裝備與寵物，一律不框。兩種畫面的背景戰場都取自 `screens/scout/day/`。
 
-測試用訓練從不使用的真實畫面：`cardrec/frames/` 裡 77 張標註好的戰鬥畫面，是必須持續通過的門檻；以及 `icon_exams/` 裡的畫面，每個框都標記其圖片樣式，所以報告會分樣式各自計分。
+測試用訓練從不使用的真實畫面：`exams/battle_cards/frames/` 裡 77 張標註好的戰鬥畫面，是必須持續通過的門檻；以及 `exams/menus/` 裡的畫面，每個框都標記其圖片樣式，所以報告會分樣式各自計分。
 
 ```text
-data/coc/icon_exams/
+data/coc/exams/menus/
 ├── labels.json   每張畫面：檔案、畫面種類、村莊，以及各個框（像素座標、單位英文名稱，或不計分的框為 null、樣式）
 └── frames/       這些畫面
 ```
@@ -236,12 +241,12 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 
 同一個網路也找出主村莊的建築，並附上等級：buildings manifest 裡每一種外觀一個類別（所有 `kind: building`、`world: day` 的 `class_id`，遊戲版本 19.32.4 共 487 個），涵蓋其 `levels` 內的等級，排在 144 個單位類別之後。城牆、陷阱、障礙物、裝飾與建築大師基地的建築不是類別。
 
-沒有任何來源提供真實畫面上建築的位置，所以只用合成畫面訓練，由[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)用 `buildings/` 的圖畫出：
+沒有任何來源提供真實畫面上建築的位置，所以只用合成畫面訓練，由[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)用 `art/buildings/` 的圖畫出：
 
-- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。40 到 120 棟隨機類別與樣式（砲塔方向、填充程度、另一種模式）的建築，放在 44 格見方內合法且互不重疊的佔地上，有的分散，有的往中間擠，有的底下墊一塊較暗的佔地色塊；成段與成圈的城牆及其連接段、多半落在外圍一圈的障礙物與裝飾，一律不框。沒有陷阱：對手的陷阱是看不見的。
-- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `scout/day/` 與 `cardrec/frames/` 的真實主村莊畫面切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面站在沒有建築的村莊上，所以沒有任何未框的建築會進到網路；不再有真實畫面借出戰場，`scout/day/` 空出來可以拿來測試。
+- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `screens/backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。40 到 120 棟隨機類別與樣式（砲塔方向、填充程度、另一種模式）的建築，放在 44 格見方內合法且互不重疊的佔地上，有的分散，有的往中間擠，有的底下墊一塊較暗的佔地色塊；成段與成圈的城牆及其連接段、多半落在外圍一圈的障礙物與裝飾，一律不框。沒有陷阱：對手的陷阱是看不見的。
+- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `screens/scout/day/` 與 `exams/battle_cards/frames/` 的真實主村莊畫面切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面站在沒有建築的村莊上，所以沒有任何未框的建築會進到網路；不再有真實畫面借出戰場，`screens/scout/day/` 空出來可以拿來測試。
 
-測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `building_exams/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
+測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `exams/villages/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
 
 ```bash
 uv run --no-sync train experiment=village data.num_workers=24
