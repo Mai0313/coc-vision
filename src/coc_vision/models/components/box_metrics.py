@@ -27,6 +27,7 @@ class Frame:
     path: str = ""
     screen: str = ""
     gt_styles: list[str] = field(default_factory=list)
+    scope: str = ""
     # Filled by `score_frames` at the score threshold: per detection `right`, `wrong`, `false`, `edge`, `ignored` or `below`, per labelled box `right`, `wrong`, `missed` or `ignored`, and per labelled box the detection that found it (-1 for none).
     pred_status: list[str] = field(default_factory=list)
     gt_status: list[str] = field(default_factory=list)

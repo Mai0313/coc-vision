@@ -1,0 +1,9 @@
+defaults:
+  - detect
+
+# 144 units and 487 home village building classes for game version 19.32.4; training checks it
+num_classes: 631
+
+net:
+  # a full base has well over 100 buildings besides the card row
+  max_detections: 300

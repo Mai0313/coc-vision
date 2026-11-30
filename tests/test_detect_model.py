@@ -119,3 +119,77 @@ def test_label_map_and_output_description_ride_in_the_checkpoint() -> None:
     restored.on_load_checkpoint(checkpoint)
     assert restored.labels == _LABELS
     assert restored.class_world.tolist() == [0, 0, 1]
+
+
+_VILLAGE_LABELS = {
+    "classes": [
+        {"index": 0, "key": "day/Archer", "en": "Archer", "world": "day"},
+        {
+            "index": 1,
+            "key": "day/Cannon_1",
+            "name": "Cannon",
+            "en": "Cannon",
+            "world": "day",
+            "kind": "building",
+            "levels": [1, 1],
+        },
+        {
+            "index": 2,
+            "key": "day/Cannon_2-3",
+            "name": "Cannon",
+            "en": "Cannon",
+            "world": "day",
+            "kind": "building",
+            "levels": [2, 3],
+        },
+    ]
+}
+
+
+def test_a_box_nobody_is_charged_for_teaches_no_background() -> None:
+    """Heat inside a box labelled -1 costs nothing, while the same heat with no box there is a false centre."""
+    module = _module()
+    heat = torch.full((1, 1, 8, 12), -6.0)
+    heat[0, 0, 2:6, 2:6] = 3.0
+    maps = (heat, torch.ones(1, 4, 8, 12), torch.zeros(1, 3, 8, 12))
+    ignored = [{"boxes": torch.tensor([[0.1, 0.2, 0.55, 0.8]]), "labels": torch.tensor([-1])}]
+    empty = [{"boxes": torch.zeros(0, 4), "labels": torch.zeros(0, dtype=torch.long)}]
+    assert (
+        module._loss(maps, ignored, 64, 96)["heat"]
+        < module._loss(maps, empty, 64, 96)["heat"] / 10
+    )
+
+
+def _frame_batch(scope: str, labels: list[int]) -> tuple[Any, ...]:
+    targets = [{"boxes": torch.tensor([[0.1, 0.1, 0.3, 0.3]]), "labels": torch.tensor(labels)}]
+    metas = [{"id": "s", "size": (100, 100), "scope": scope}]
+    return torch.zeros(1, 3, 64, 64), targets, torch.tensor([0]), metas
+
+
+def _decoded(cls: int) -> tuple[torch.Tensor, ...]:
+    boxes = torch.tensor([[[0.1, 0.1, 0.3, 0.3]]])
+    logits = torch.full((1, 1, 3), -9.0)
+    logits[0, 0, cls] = 9.0
+    return boxes, torch.tensor([[0.9]]), logits
+
+
+def test_a_screen_is_scored_only_on_the_classes_its_labels_cover() -> None:
+    """A building found on a unit exam is not a false box, and a unit found on a building exam is not either."""
+    module = _module()
+    module.set_labels(_VILLAGE_LABELS)
+    assert not len(module._frames_of(_decoded(1), _frame_batch("units", [0]))[0].boxes)
+    assert len(module._frames_of(_decoded(0), _frame_batch("units", [0]))[0].boxes) == 1
+    assert not len(module._frames_of(_decoded(0), _frame_batch("buildings", [1]))[0].boxes)
+    assert len(module._frames_of(_decoded(2), _frame_batch("buildings", [1]))[0].boxes) == 1
+
+
+def test_building_types_count_a_wrong_level_as_the_right_building() -> None:
+    """Scored by type, a Cannon found at the wrong level is right; scored by class it is wrong."""
+    module = _module()
+    module.set_labels(_VILLAGE_LABELS)
+    module._frames = module._frames_of(_decoded(2), _frame_batch("buildings", [1]))
+    module.log = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    types = module._building_types()
+    assert types is not None
+    assert (types["right"], types["wrong"]) == (1, 0)
+    assert module._name(2) == "Cannon 2-3"
