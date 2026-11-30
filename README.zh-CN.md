@@ -6,7 +6,7 @@
 
 </div>
 
-为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：战斗卡片分类器，以及在任何画面上找出单位图片的检测器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
+为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：战斗卡片分类器，以及在任何画面上找出单位图片与主村庄建筑（附等级）的检测器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
 
 其他语言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -48,6 +48,7 @@ data/coc/
 ├── cardrec/               真实战斗卡片与其标注
 ├── scout/day/             其他玩家主村庄的真实画面
 ├── icon_exams/            测试检测器用的标注画面
+├── building_exams/        测试建筑类别用的标注村庄画面
 └── backgrounds/           空村庄画面
 ```
 
@@ -84,7 +85,7 @@ buildings/19.32.4/
 
 每栋建筑在村庄地图上的样子，透明 PNG，以游戏自己的比例绘出（19.32.4 共 4,897 张）。`manifest.json` 含 `game_version`、`tile_units`（地图一格涵盖多少个图片像素：56）与 `images`，每张图一条：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最后一种是村庄的草地与地面，属于背景）、`name`、`en`、`zh`（游戏没有命名时为 null）、`data_id`（同样可能为 null）、`class_id`、`levels`（外观相同的第一级与最后一级）、`variant`、`footprint`（`[宽, 高]`，单位是格，`decoration` 与 `ground` 为 null）、`anchor`（`[x, y]`，图片中其占地后角所在的像素，见[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)）与 `export`。
 
-`variant` 为 `base` 表示普通图。会瞄准的防御建筑有 `turret00` 到 `turret15`（16 个方向），有第二种模式的另有 `alt_base` 与 `alt_turret00` 到 `alt_turret15`；矿与仓库有 `empty`、`half`、`full`；城墙零件是 `post`、`link1` 到 `link3` 与 `corner*`。目前没有训练代码读这个文件夹，它是为合成村庄画面准备的。
+`variant` 为 `base` 表示普通图。会瞄准的防御建筑有 `turret00` 到 `turret15`（16 个方向），有第二种模式的另有 `alt_base` 与 `alt_turret00` 到 `alt_turret15`；矿与仓库有 `empty`、`half`、`full`；城墙零件是 `post`、`link1` 到 `link3` 与 `corner*`。[村庄检测器](#%E6%9D%91%E5%BA%84%E6%A3%80%E6%B5%8B%E5%99%A8)的合成村庄画面就是用这个文件夹画的。
 
 ### `cardrec/`
 
@@ -112,21 +113,25 @@ icon_exams/
 
 `screen` 是画面种类（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是单位英文名称，不计入成绩的框为 null，`style` 是图片的画法。
 
+### `building_exams/`
+
+版面与 `icon_exams/` 相同，是不同村庄的真实主村庄战斗或侦查画面，每栋建筑都框起来。`unit` 放建筑在 buildings manifest 里的 `class_id`（如 `Cannon_13`），藏得太深而不值得要求检测器找到的建筑为 null；`screen` 是 `village`，`style` 是占地（`2x2`、`3x3` 或 `4x4`）。框涵盖建筑图片露出的部分，被 HUD 或卡片列遮住的地方会被切掉。城墙、陷阱、障碍物与装饰不框。
+
 ### `backgrounds/`
 
-空的主村庄整张 1600 x 900 PNG 画面：没有建筑，没有军队。它们是合成村庄画面的底图。`empty-base-edit-as-left.png` 是画着格线的布局编辑画面，下方的 26.0 px 格宽就是在这张上量的。
+空的主村庄整张 1600 x 900 PNG 画面：没有建筑，没有军队。`empty-base-edit-as-left.png` 是画着格线的布局编辑画面，下方的 26.0 px 格宽就是在这张上量的；村庄检测器把它的地面（按钮之间、托盘之上的部分）垫在部分合成村庄底下，这里没有其他文件会被读取。
 
 ### 数据从哪来
 
-| 文件夹                    | 生成方式                                                    | 需要                                                                                                                  |
-| ------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `icons/`                  | `ai_coc dataset icons --dir data/coc/icons`                 | Windows、已打开并装好游戏的 MuMu Player 12 或 LDPlayer 14（它从模拟器上读游戏自己的文件）；不碰画面，不花资源         |
-| `buildings/`              | `ai_coc dataset buildings --dir data/coc/buildings`         | 同上；需要几分钟                                                                                                      |
-| `scout/day/`              | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | 同上，游戏须为 1600x900，而且它会操作游戏：一个对手接一个对手搜索，每次搜索都花金币（`--keep-gold` 设置停下来的底线） |
-| `cardrec/`、`icon_exams/` | 人工或 agent 标注                                           | 无法重新生成                                                                                                          |
-| `backgrounds/`            | 空村庄的截图，手动保存                                      | 无法重新生成                                                                                                          |
+| 文件夹                                       | 生成方式                                                    | 需要                                                                                                                  |
+| -------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `icons/`                                     | `ai_coc dataset icons --dir data/coc/icons`                 | Windows、已打开并装好游戏的 MuMu Player 12 或 LDPlayer 14（它从模拟器上读游戏自己的文件）；不碰画面，不花资源         |
+| `buildings/`                                 | `ai_coc dataset buildings --dir data/coc/buildings`         | 同上；需要几分钟                                                                                                      |
+| `scout/day/`                                 | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | 同上，游戏须为 1600x900，而且它会操作游戏：一个对手接一个对手搜索，每次搜索都花金币（`--keep-gold` 设置停下来的底线） |
+| `cardrec/`、`icon_exams/`、`building_exams/` | 人工或 agent 标注                                           | 无法重新生成                                                                                                          |
+| `backgrounds/`                               | 空村庄的截图，手动保存                                      | 无法重新生成                                                                                                          |
 
-`icons` 与 `buildings` 会在 `--dir` 里建一个以游戏版本命名的文件夹，同一版本再跑一次会整个换掉。游戏更新后两个都重跑一次；`scout` 与标注文件夹不受影响。`cardrec/`、`icon_exams/` 与 `backgrounds/` 无法重新生成，请自行备份。
+`icons` 与 `buildings` 会在 `--dir` 里建一个以游戏版本命名的文件夹，同一版本再跑一次会整个换掉。游戏更新后两个都重跑一次；`scout` 与标注文件夹不受影响。`cardrec/`、`icon_exams/`、`building_exams/` 与 `backgrounds/` 无法重新生成，请自行备份。
 
 ## 村庄地图几何
 
@@ -226,6 +231,26 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 - **解码**：去掉分数为 0 的行；把 `world` 不是画面上那座村庄的类别 logit 设为负无穷大，取 softmax，保留最佳类别与其概率 `p`；检测的最终分数是 `score x p`，低于 0.7 的不是单位图片。不需要 NMS：网络只保留分数高于周围八格的格子，并丢掉与更强的框重叠超过一半（IoU 0.5）的框，所以一张图片只会产生一行。框乘以画面宽高即为像素坐标。
 
 标签对照的 `input` 与 `output` 区段也记载这些数字。
+
+## 村庄检测器
+
+同一个网络也找出主村庄的建筑，并附上等级：buildings manifest 里每一种外观一个类别（所有 `kind: building`、`world: day` 的 `class_id`，游戏版本 19.32.4 共 487 个），涵盖其 `levels` 内的等级，排在 144 个单位类别之后。城墙、陷阱、障碍物、装饰与建筑大师基地的建筑不是类别。
+
+没有任何来源提供真实画面上建筑的位置，所以只用合成画面训练，由[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)用 `buildings/` 的图画出：
+
+- **村庄。** manifest 的 `ground` 图片（偶尔也用 `backgrounds/` 里布局编辑画面的地面），调整色调来代表其他场景，每格随机 24 到 30 px，地图中心落在画面中心附近的任意位置。40 到 120 栋随机类别与样式（炮塔方向、填充程度、另一种模式）的建筑，放在 44 格见方内合法且互不重叠的占地上，有的分散，有的往中间挤，有的底下垫一块较暗的占地色块；成段与成圈的城墙及其连接段、多半落在外围一圈的障碍物与装饰，一律不框。没有陷阱：对手的陷阱是看不见的。
+- **画面。** 主村庄战斗画面把每张真实战斗与侦查画面共有的 HUD 盖在村庄上，这个 HUD 是从 `scout/day/` 与 `cardrec/frames/` 的真实主村庄画面切出来的（各画面之间不变的部分；建筑测试画面不用），写上随机名称与战利品，并像单位检测器一样加上卡片列。被 HUD 或卡片列遮住的建筑，按露出的部分框起来，大半被遮住的建筑是不计入成绩的框。菜单与建筑大师基地画面站在没有建筑的村庄上，所以没有任何未框的建筑会进到网络；不再有真实画面借出战场，`scout/day/` 空出来可以拿来测试。
+
+测试仍用单位测试画面，每张画面只对单位图片计分；也用 `building_exams/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
+
+```bash
+uv run --no-sync train experiment=village data.num_workers=24
+uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+```
+
+输入与解码都和单位检测器相同，只是每张输出 300 行而不是 100 行（一座满的基地有远超过 100 栋建筑），每行 631 个 logit。标签对照先列单位再列建筑：建筑的条目有 `kind: building`、其 `class_id`、`levels` 与 `footprint`。每个建筑类别都是 `day` 类别，所以在建筑大师基地画面上没有任何一个能胜出。
 
 ## 运行训练
 
