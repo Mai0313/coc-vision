@@ -323,7 +323,7 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
     uv run --no-sync synthesize name=village-a count=20000
     ```
 
-4. **Label real screens with a checkpoint** into `pseudo/<name>/train/` and `pseudo/<name>/val/`: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also exams are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains,.
+4. **Label real screens with a checkpoint** into `pseudo/<name>/train/` and `pseudo/<name>/val/`: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also exams are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains.
 
     ```bash
     uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
