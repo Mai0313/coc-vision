@@ -100,8 +100,10 @@ def test_train_resume(tmp_path: Path, cfg_train: DictConfig) -> None:
 
 
 @pytest.mark.slow
-def test_train_ddp_sim(cfg_train: DictConfig) -> None:
+def test_train_ddp_sim(cfg_train: DictConfig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Simulate DDP training across two CPU processes."""
+    # On Windows, torch's TCPStore cannot be reached at Lightning's default 127.0.0.1 and fails with "unmatched '}' in format string" (torch 2.15); localhost works on every platform.
+    monkeypatch.setenv("MASTER_ADDR", "localhost")
     HydraConfig().set_config(cfg_train)
     with open_dict(cfg_train):
         cfg_train.trainer.max_epochs = 1
