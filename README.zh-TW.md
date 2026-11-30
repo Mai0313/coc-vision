@@ -51,13 +51,14 @@ data/coc/
 │   └── backgrounds/        空村莊畫面
 ├── synthetic/              本 repo 畫出的合成畫面，可重新產生
 │   └── <名稱>/             一組合成畫面
+├── pseudo/<name>/          由 checkpoint 標註的真實畫面，供訓練用
 └── exams/                  有標註的真實畫面，無法取代
     ├── battle_cards/       真實戰鬥卡片與其標註
     ├── menus/              測試偵測器用的標註畫面
     └── villages/           測試建築類別用的標註村莊畫面
 ```
 
-依資料來源分成四組。`art/` 切自遊戲本身的檔案，可以隨時重新產生。`screens/` 是沒人標註過的真實畫面。`exams/` 是有標註的真實畫面，由人工或 agent 標註，無法重新產生，請自行備份。`synthetic/` 放本 repo 用 `art/` 與 `screens/` 畫出的合成畫面組，每組都記下怎麼重畫一次。
+依資料來源分成五組。`art/` 切自遊戲本身的檔案，可以隨時重新產生。`screens/` 是沒人標註過的真實畫面。`exams/` 是有標註的真實畫面，由人工或 agent 標註，無法重新產生，請自行備份。`synthetic/` 放本 repo 用 `art/` 與 `screens/` 畫出的合成畫面組，每組都記下怎麼重畫一次。`pseudo/` 是用訓練好的 checkpoint 標註 `screens/` 裡的畫面，可由兩者重新產生。
 
 `paths.coc_data_dir` 可以整個搬走。每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次，或單次執行傳入：
 
@@ -149,6 +150,21 @@ uv run --no-sync synthesize name=village-a count=2000             # 6 個 worker
 uv run --no-sync synthesize name=village-a count=20000 workers=12  # 補上缺的畫面
 ```
 
+### `pseudo/<name>/`
+
+```text
+pseudo/<name>/
+├── pseudo.json   標註時用的 checkpoint、門檻、區域與畫面 glob
+├── train/        labels.json 與 frames/，格式同 exams/villages/
+└── val/          同上，用來選 checkpoint
+```
+
+由 `pseudo_label` 用偵測器 checkpoint 標註的真實主村莊畫面。最終分數達到 `keep_score`（0.7）的建築偵測成為帶 `class_id` 與 `key` 的框；其他最終分數或中心分數達到 `ignore_score`（0.3）的偵測（單位圖也算）成為 `unit` 與 `key` 為 null、`style` 為 `ignore` 的框，`ignore_regions` 的每一塊也是（預設是卡片列 `[0, 728, 1600, 900]`，每張偵察畫面上都顯示偵察者自己的軍隊）。每個框也帶著偵測的 `score`。依 `seed` 抽出 `val_count` 張（50）放進 `val/`，其餘放進 `train/`，從讀取處建立硬連結。同時存在於 `exams/` 底下的畫面（依檔名或內容）會被拒絕，已存在的資料夾也會。
+
+```bash
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+```
+
 ### 資料從哪來
 
 | 資料夾                                                   | 產生方式                                                            | 需要                                                                                                                  |
@@ -159,6 +175,7 @@ uv run --no-sync synthesize name=village-a count=20000 workers=12  # 補上缺�
 | `exams/battle_cards/`、`exams/menus/`、`exams/villages/` | 人工或 agent 標註                                                   | 無法重新產生                                                                                                          |
 | `screens/backgrounds/`                                   | 空村莊的截圖，手動保存                                              | 無法重新產生                                                                                                          |
 | `synthetic/<名稱>/`                                      | `uv run --no-sync synthesize name=<名稱> count=<n>`                 | `art/` 與 `screens/`；可依 `set.json` 重畫                                                                            |
+| `pseudo/<name>/`                                         | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<name>`        | 訓練好的村莊偵測器 checkpoint 與 `screens/scout/day/`                                                                 |
 
 `icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同一版本再跑一次會整個換掉。遊戲更新後兩個都重跑一次；`scout` 與 `exams/` 不受影響。`exams/` 無法重新產生，請自行備份，手動保存的 `screens/backgrounds/` 也一樣；`art/` 可以重新產生。
 
@@ -279,7 +296,56 @@ uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
+`experiment=village_v2a` 與 `experiment=village_v2b` 只從檔案訓練，不畫任何畫面：從每次執行在 `model.init_weights` 指定的 checkpoint 權重開始（`null` 則只從 ImageNet backbone 開始），照原樣讀取 `data.synthetic_dirs` 裡的合成集，並依 `pseudo/scout-v1/val/` 上只算建築的 `val/right`（其標註建築在分數門檻下被找對的比例）選 checkpoint 與提早停止。`village_v2b` 另外讓 `pseudo/scout-v1/train/` 佔每個 batch 的 `real_share`（0.3），兩者沒有其他差別。沒有類別的框在那裡什麼都不教，既不教有建築也不教沒有。訓練畫面在載入時加上劣化與色彩抖動，真實畫面另外隨機放大最多 `real_zoom`（1.25）倍；6 個 loader worker 以低於一般的優先權執行。不讀 `exams/` 底下的任何資料夾，兩者也都不跑測試步驟：exams 照上面用 `evaluate` 評分。
+
+```bash
+uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+```
+
 輸入與解碼都和單位偵測器相同，只是每張輸出 300 列而不是 100 列（一座滿的基地有遠超過 100 棟建築），每列 631 個 logit。標籤對照先列單位再列建築：建築的項目有 `kind: building`、其 `class_id`、`levels` 與 `footprint`。每個建築類別都是 `day` 類別，所以在建築大師基地畫面上沒有任何一個能勝出。
+
+### 從資料到驗證過的模型
+
+整條流程只需要這個 repo 與 `data/coc/`。每一步只讀 `data/coc/` 與傳給它的 checkpoint 路徑，執行結果寫在 `logs/<task>/runs/<日期>_<時間>/`（`paths.log_dir`）。
+
+1. **準備 `data/coc/`。** 它被 git 忽略，每台機器自行放入：`art/icons/<遊戲版本>/`、`art/buildings/<遊戲版本>/` 與 `screens/scout/day/` 來自 `ai_coc dataset icons`、`ai_coc dataset buildings` 與 `ai_coc dataset scout`（見[資料從哪來](#%E8%B3%87%E6%96%99%E5%BE%9E%E5%93%AA%E4%BE%86)）；`exams/` 與 `screens/backgrounds/` 是手動保存的，無法重新產生。放在別處時把 `paths.coc_data_dir` 指過去。
+
+2. **安裝** GPU 與 ONNX extras：
+
+    ```bash
+    uv sync --extra cu132 --extra onnx --all-groups
+    ```
+
+3. **畫一組合成集**到 `synthetic/<名稱>/`：
+
+    ```bash
+    uv run --no-sync synthesize name=village-a count=20000
+    ```
+
+4. **用 checkpoint 標註真實畫面**到 `pseudo/<名稱>/train/` 與 `pseudo/<名稱>/val/`：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框；同時是 exam 的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`，或來自第 5 步加上 `model.init_weights=null`。
+
+    ```bash
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+    ```
+
+5. **訓練** `village_v2a`（只有合成畫面）或 `village_v2b`（再加上標註過的真實畫面）。兩者都寫出 `checkpoints/epoch_<n>.ckpt`（在 `pseudo/scout-v1/val/` 上 `val/right` 最好的 epoch）與 `checkpoints/last.ckpt`：
+
+    ```bash
+    uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt
+    ```
+
+6. **為 exams 評分**（`exams/battle_cards/`、`exams/menus/`、`exams/villages/`），前面任何一步都不讀它們。執行會寫出 `detect_report.json`（在 `model.score_threshold`（0.7）下的計數，分類別、分佔地大小、也分建築種類）與 `detect_review.png`；加上 `model.score_threshold=0.3` 則改在 0.3 計數：
+
+    ```bash
+    uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt
+    ```
+
+7. **匯出** ONNX，標籤對照寫在旁邊的 `<名稱>.labels.json`：
+
+    ```bash
+    uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoints/epoch_005.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+    ```
 
 ## 執行訓練
 

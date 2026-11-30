@@ -93,6 +93,7 @@ evaluate = "coc_vision.eval:main"
 predict = "coc_vision.predict:main"
 export = "coc_vision.export:main"
 synthesize = "coc_vision.synthesize:main"
+pseudo_label = "coc_vision.pseudo_label:main"
 
 [project.optional-dependencies]
 cpu = [

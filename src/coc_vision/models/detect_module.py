@@ -51,6 +51,7 @@ class DetectLitModule(LightningModule):
         box_weight: Weight of the box loss against the heatmap and class losses.
         review_limit: Most screens on the review sheet.
         compile: Whether to compile `net` with `torch.compile` during fit setup.
+        init_weights: A checkpoint of this module whose weights training starts from, or `None`; nothing else of it is taken, so the schedule starts over.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -65,6 +66,7 @@ class DetectLitModule(LightningModule):
         box_weight: float = 2.0,
         review_limit: int = 30,
         compile: bool = False,  # noqa: A002
+        init_weights: str | None = None,
     ) -> None:
         super().__init__()
         self.save_hyperparameters(logger=False, ignore=["net", "optimizer", "scheduler"])
@@ -97,6 +99,9 @@ class DetectLitModule(LightningModule):
         self.val_map_best = MaxMetric()
         self._frames: list[Frame] = []
         self._predictions: list[dict[str, Any]] = []
+        if init_weights:
+            checkpoint = torch.load(init_weights, map_location="cpu", weights_only=True)
+            self.load_state_dict(checkpoint["state_dict"])
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Detect objects in a batch of `[0, 1]` RGB images.

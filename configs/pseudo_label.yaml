@@ -1,0 +1,34 @@
+# @package _global_
+
+# to label real scout screens with a checkpoint into data/coc/pseudo/<name>/:
+# uv run --no-sync pseudo_label ckpt_path=/path/to/ckpt.ckpt name=scout-v1
+
+defaults:
+  - _self_
+  - data: village
+  - model: detect_village
+  - paths: default
+  - hydra: default
+
+  # optional local config for machine/user specific settings, excluded from version control
+  - optional local: default
+
+task_name: "pseudo_label"
+
+ckpt_path: ???
+# the new folder's name under pseudo/; an existing folder is refused
+name: ???
+out_dir: ${paths.coc_data_dir}/pseudo/${name}
+# a glob of day village screens; none of them may be an exam
+frames: ${paths.coc_data_dir}/screens/scout/day/*.png
+exams_dir: ${paths.coc_data_dir}/exams
+# a building detection at this final score or above is a label; one whose final or centre score reaches ignore_score is a box nobody is charged for
+keep_score: 0.7
+ignore_score: 0.3
+# regions of every 1600x900 screen nobody is charged for: the card row, which shows the scout's own army on every screen
+ignore_regions:
+  - [0, 728, 1600, 900]
+# screens kept apart in val/ for choosing a checkpoint
+val_count: 50
+seed: 0
+batch_size: 8

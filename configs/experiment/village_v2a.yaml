@@ -1,0 +1,46 @@
+# @package _global_
+
+# to fine-tune the village detector from a checkpoint on a synthetic set read from files, choosing the checkpoint on real screens:
+# uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+
+defaults:
+  - override /data: village_files
+  - override /model: detect_village
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["village", "v2a"]
+
+seed: 12345
+
+model:
+  # the checkpoint whose weights training starts from, or null for the ImageNet backbone alone
+  init_weights: ???
+  optimizer:
+    lr: 0.0003
+
+trainer:
+  min_epochs: 1
+  max_epochs: 8
+  precision: bf16-mixed
+
+# val/map50 on screens labelled by v1 starts at about 1.0 and cannot rank checkpoints; the share of their labelled buildings found right at the score threshold moves
+callbacks:
+  model_checkpoint:
+    monitor: "val/right"
+    mode: "max"
+  early_stopping:
+    monitor: "val/right"
+    mode: "max"
+    patience: 2
+
+# the exams are scored apart, with `evaluate data=village model=detect_village ckpt_path=...`
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "village"
+  aim:
+    experiment: "village"
