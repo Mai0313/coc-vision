@@ -2,12 +2,12 @@ defaults:
   - unit_icons
 
 # the battlefield becomes a synthetic home village: every home village building is a class after the units
-buildings_dir: ${paths.coc_data_dir}/buildings/19.32.4
+buildings_dir: ${paths.coc_data_dir}/art/buildings/19.32.4
 # labelled real village screens, scored only on buildings
-building_exams_dir: ${paths.coc_data_dir}/building_exams
+building_exams_dir: ${paths.coc_data_dir}/exams/villages
 # real day screens of different villages the shared HUD is cut from (the building exams' screens are left out)
-hud_dirs: [ "${paths.coc_data_dir}/scout/day", "${paths.coc_data_dir}/cardrec/frames" ]
-editor_ground: ${paths.coc_data_dir}/backgrounds/empty-base-edit-as-left.png
+hud_dirs: [ "${paths.coc_data_dir}/screens/scout/day", "${paths.coc_data_dir}/exams/battle_cards/frames" ]
+editor_ground: ${paths.coc_data_dir}/screens/backgrounds/empty-base-edit-as-left.png
 # real screens carry unboxed buildings, so none lends its battlefield any more
 backgrounds_dir: null
 village: {}

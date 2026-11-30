@@ -1,8 +1,8 @@
 _target_: coc_vision.data.card_datamodule.CardDataModule
-icons_dir: ${paths.coc_data_dir}/icons/19.32.4
-cards_dir: ${paths.coc_data_dir}/cardrec
+icons_dir: ${paths.coc_data_dir}/art/icons/19.32.4
+cards_dir: ${paths.coc_data_dir}/exams/battle_cards
 # battle screens; crops of the battlefield above the card row fill the area around synthetic cards
-backgrounds_dir: ${paths.coc_data_dir}/cardrec/frames
+backgrounds_dir: ${paths.coc_data_dir}/exams/battle_cards/frames
 background_box: [0, 60, 1600, 700]
 max_backgrounds: 64
 # the first that loads on the machine is used, in random turns; Pillow's own font when none load

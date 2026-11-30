@@ -16,13 +16,13 @@ from coc_vision.data.components.unit_icon_datasets import (
 
 
 def _screens(coc_screens_dir: Path, length: int, screen: ScreenConfig) -> SyntheticScreens:
-    icons_dir = coc_screens_dir / "icons" / "19.32.4"
+    icons_dir = coc_screens_dir / "art" / "icons" / "19.32.4"
     return SyntheticScreens(
         load_units(icons_dir),
         icons_dir,
         length=length,
         image_size=(160, 288),
-        backgrounds=[coc_screens_dir / "scout" / "day" / "scout.png"],
+        backgrounds=[coc_screens_dir / "screens" / "scout" / "day" / "scout.png"],
         background_box=(0, 60, 1600, 700),
         screen=screen,
         seed=3,
@@ -79,8 +79,8 @@ def test_menu_screens_box_tiles_of_any_size_anywhere(coc_screens_dir: Path) -> N
 
 def test_battle_screens_box_each_labelled_card_body(coc_screens_dir: Path) -> None:
     """Real battle screens carry each labelled card's body box, its unit, and the screen's village."""
-    units = load_units(coc_screens_dir / "icons" / "19.32.4")
-    dataset = BattleScreens(coc_screens_dir / "cardrec", units, (160, 288))
+    units = load_units(coc_screens_dir / "art" / "icons" / "19.32.4")
+    dataset = BattleScreens(coc_screens_dir / "exams" / "battle_cards", units, (160, 288))
     by_name = {(u.world, u.en): u.index for u in units}
     images, targets, worlds, metas = collate_screens([dataset[i] for i in range(len(dataset))])
     assert images.shape == (2, 3, 160, 288)
@@ -100,9 +100,9 @@ def test_battle_screens_box_each_labelled_card_body(coc_screens_dir: Path) -> No
 
 def test_labelled_screens_read_boxes_units_and_styles(coc_screens_dir: Path) -> None:
     """A labelled screen carries its boxes in [0, 1], their units (-1 for none or an unknown one), its kind and each box's style."""
-    units = load_units(coc_screens_dir / "icons" / "19.32.4")
+    units = load_units(coc_screens_dir / "art" / "icons" / "19.32.4")
     by_name = {(u.world, u.en): u.index for u in units}
-    dataset = LabelledScreens(coc_screens_dir / "icon_exams", units, (160, 288))
+    dataset = LabelledScreens(coc_screens_dir / "exams" / "menus", units, (160, 288))
     _, target, world, meta = dataset[0]
     assert world == 0
     assert meta["screen"] == "army"
@@ -129,8 +129,8 @@ def test_a_missing_predict_folder_only_stops_prediction(
 ) -> None:
     """Training and testing set up without the prediction folder; only prediction needs it."""
     datamodule = UnitIconDataModule(
-        icons_dir=str(coc_screens_dir / "icons" / "19.32.4"),
-        battle_dir=str(coc_screens_dir / "cardrec"),
+        icons_dir=str(coc_screens_dir / "art" / "icons" / "19.32.4"),
+        battle_dir=str(coc_screens_dir / "exams" / "battle_cards"),
         predict_dir=str(tmp_path / "missing"),
     )
     datamodule.setup("fit")
