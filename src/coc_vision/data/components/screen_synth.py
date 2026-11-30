@@ -1,6 +1,8 @@
 """Draw whole screens with unit pictures in the styles the game draws them, and the box and unit of every picture.
 
 Two kinds of screen. A battle screen has the battle card row, whose geometry was read off real 1600x900 screens: card crops are 112x153 at y 735 to 888 with the card's body at the centre plus or minus 54 px and y 743 to 888, cards of one group sit 120 to 121 px apart on the home village and 126 to 127 px apart on the builder base, a wider gap separates the groups (troops, clan castle troops, siege machine, heroes, spells), and from y 727 down the screen is a darkened band under a faint light line. A menu screen has windows and panels holding tiles at any size, in grids, in rows that overlap or alone, the way the army editor, the saved armies, the donation window and chat requests draw units: a synthetic card cut to the tile's shape, with the marks those screens add (a count at the top left, a level badge, an info button, a band with housing space or cost), sometimes greyed out or faded. Decoy tiles with no unit inside and small badges like hero equipment are drawn too and never boxed.
+
+Given a village renderer, the battlefield is a synthetic home village instead of a real screen: a day battle screen shows a village with every building boxed under the HUD real screens share, and the other screens a village with no buildings, so no unboxed building ever reaches the network.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from coc_vision.data.components.units import Unit
+    from coc_vision.data.components.village_synth import VillageRenderer
 
 SCREEN_W, SCREEN_H = 1600, 900
 CROP_TOP = 735
@@ -63,6 +66,7 @@ class ScreenConfig:
     p_grey_tile: float = 0.25
     p_faded: float = 0.06
     min_shown: float = 0.35
+    p_hud: float = 0.9
 
 
 def _chance(rng: np.random.Generator, p: float) -> bool:
@@ -79,6 +83,8 @@ class ScreenRenderer:
         backgrounds: Battlefield pictures with no unit picture in them that fill the screen; noise when empty.
         config: Probabilities and ranges.
         reuse: Chance of reusing one of the last three cards drawn for a unit instead of drawing a new one, which makes tile-heavy screens several times cheaper; keep it 0 where a sample must not depend on the ones before it.
+        village: Draws the battlefield as a synthetic home village, its buildings boxed on day battle screens, in place of `backgrounds`.
+        hud: The HUD real battle screens share, a `(900, 1600, 4)` RGBA array from `build_hud`, laid over day battle screens.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -89,6 +95,8 @@ class ScreenRenderer:
         backgrounds: Sequence[Image.Image] = (),
         config: ScreenConfig | None = None,
         reuse: float = 0.0,
+        village: VillageRenderer | None = None,
+        hud: np.ndarray | None = None,
     ) -> None:
         self.units = {w: [u for u in units if u.world == w] for w in ("day", "night")}
         self.p_night = len(self.units["night"]) / max(1, len(units))
@@ -98,6 +106,12 @@ class ScreenRenderer:
         self.config = config or ScreenConfig()
         self.reuse = reuse
         self._drawn: dict[int, list[Image.Image]] = {}
+        self.village = village
+        self.hud = Image.fromarray(hud, "RGBA") if hud is not None else None
+        # What a day battle screen draws over the village: the card row's band, and the HUD when it is laid.
+        self._band = np.zeros((SCREEN_H, SCREEN_W), bool)
+        self._band[BAND_TOP:] = True
+        self._cover = self._band | (hud[..., 3] > 0) if hud is not None else self._band
 
     def _crop(self, rng: np.random.Generator, width: int, height: int) -> Image.Image:
         """Return a battlefield crop of the given size, flipped at random; noise without backgrounds."""
@@ -121,6 +135,11 @@ class ScreenRenderer:
         screen.paste(self._crop(rng, SCREEN_W, 640), (0, 60))
         screen.paste(self._crop(rng, SCREEN_W, 60), (0, 0))
         screen.paste(self._crop(rng, SCREEN_W, SCREEN_H - 700), (0, 700))
+        return self._tint(screen, rng, world)
+
+    @staticmethod
+    def _tint(screen: Image.Image, rng: np.random.Generator, world: str) -> Image.Image:
+        """Turn most builder base screens night blue."""
         if world == "night" and _chance(rng, 0.7):
             arr = (
                 np.asarray(screen, np.float32)
@@ -129,6 +148,19 @@ class ScreenRenderer:
             )
             screen = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
         return screen
+
+    def _lay_hud(self, screen: Image.Image, rng: np.random.Generator) -> None:
+        """Lay the shared HUD over a village and write what changes from screen to screen: the opponent's name and the loot on offer."""
+        assert self.hud is not None
+        screen.paste(self.hud, (0, 0), self.hud)
+        draw = ImageDraw.Draw(screen)
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        for y, size in ((18, 28), (50, 20)):
+            name = "".join(letters[int(k)] for k in rng.integers(0, len(letters), int(rng.integers(3, 13))))
+            draw.text((85, y), name, font=self.cards.font(rng, size), fill="white", stroke_width=2, stroke_fill="black")
+        for y in (110, 162, 214):
+            loot = f"{int(rng.integers(0, 2_000_000)):,}".replace(",", " ")
+            draw.text((85, y), loot, font=self.cards.font(rng, 26), fill="white", stroke_width=2, stroke_fill="black")
 
     def _card(self, unit: Unit, rng: np.random.Generator) -> Image.Image:
         """Draw a card for the unit, or reuse one of the last few drawn for it when `reuse` allows."""
@@ -480,14 +512,24 @@ class ScreenRenderer:
             The RGB screen, the unit pictures' boxes as `(n, 4)` `x1, y1, x2, y2` screen pixels, their unit indices, and the village (`day` or `night`).
         """
         world = "night" if _chance(rng, self.p_night) and self.units["night"] else "day"
-        screen = self._screen(rng, world)
-        if _chance(rng, self.config.p_menu):
+        menu = _chance(rng, self.config.p_menu)
+        found = np.zeros((0, 4), np.float32), np.zeros(0, np.int64)
+        if self.village is None:
+            screen = self._screen(rng, world)
+        elif world == "day" and not menu:
+            hud = self.hud is not None and _chance(rng, self.config.p_hud)
+            screen, *found = self.village.render(rng, cover=self._cover if hud else self._band)
+            if hud:
+                self._lay_hud(screen, rng)
+        else:
+            screen = self._tint(self.village.render(rng, buildings=False)[0], rng, world)
+        if menu:
             screen, boxes, labels = self._menu(screen, rng, world)
         else:
             screen, boxes, labels = self._battle(screen, rng, world)
         return (
             screen,
-            np.asarray(boxes, np.float32).reshape(-1, 4),
-            np.asarray(labels, np.int64),
+            np.concatenate([found[0], np.asarray(boxes, np.float32).reshape(-1, 4)]),
+            np.concatenate([found[1], np.asarray(labels, np.int64)]),
             world,
         )

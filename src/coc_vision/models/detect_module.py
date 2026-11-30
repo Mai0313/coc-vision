@@ -4,6 +4,7 @@ import json
 from typing import TYPE_CHECKING, Any
 from pathlib import Path
 import functools
+import dataclasses
 
 from PIL import Image, ImageDraw, ImageFont
 import torch
@@ -37,7 +38,7 @@ _COLOURS = {
 class DetectLitModule(LightningModule):
     """Train and score a `DetectNet`, with each detection's class restricted to the screen's village.
 
-    Training places a Gaussian peak on every box's centre cell for the centre heatmap (focal loss) and teaches the box and the class on the cells around it, weighted by that peak. The label map rides in every checkpoint, together with a description of the network's outputs, so export can write it beside the ONNX model. Testing scores the detections against the labelled boxes (average precision at IoU 0.5 and counts of what was found, missed and made up), writes `detect_report.json` and draws `detect_review.png`, the labelled screens with the most mistakes first. Prediction writes every screen with its detections drawn on it under `predictions/` and the detections as `detections.json`.
+    Training places a Gaussian peak on every box's centre cell for the centre heatmap (focal loss) and teaches the box and the class on the cells around it, weighted by that peak; a box labelled -1 teaches nothing and its cells are not taught that nothing is there either. The label map rides in every checkpoint, together with a description of the network's outputs, so export can write it beside the ONNX model. Testing scores the detections against the labelled boxes (average precision at IoU 0.5 and counts of what was found, missed and made up), each screen only against the classes its labels cover (units or buildings), and building screens a second time by building type with the levels ignored, writes `detect_report.json` and draws `detect_review.png`, the labelled screens with the most mistakes first. Prediction writes every screen with its detections drawn on it under `predictions/` and the detections as `detections.json`.
 
     Args:
         net: The detector.
@@ -89,6 +90,8 @@ class DetectLitModule(LightningModule):
         self.register_buffer(
             "class_world", torch.zeros(num_classes, dtype=torch.long), persistent=False
         )
+        self.class_building = [False] * num_classes
+        self.class_type = list(range(num_classes))
         self.train_loss = MeanMetric()
         self.val_loss = MeanMetric()
         self.val_map_best = MaxMetric()
@@ -126,6 +129,13 @@ class DetectLitModule(LightningModule):
             raise ValueError(msg)
         world = torch.tensor([WORLDS.index(c["world"]) for c in classes], dtype=torch.long)
         self.class_world = world.to(self.class_world.device)
+        self.class_building = [c.get("kind") == "building" for c in classes]
+        # A building's type is its name whatever the level; a unit is its own type.
+        types: dict[str, int] = {}
+        self.class_type = [
+            types.setdefault(f"building/{c['name']}" if b else c["key"], len(types))
+            for c, b in zip(classes, self.class_building, strict=True)
+        ]
 
     def restrict(self, logits: torch.Tensor, world: torch.Tensor) -> torch.Tensor:
         """Mask the class logits of the other village.
@@ -200,8 +210,16 @@ class DetectLitModule(LightningModule):
         box_t = torch.zeros(b, h, w, 4, device=device)
         cls_t = torch.zeros(b, h, w, dtype=torch.long, device=device)
         scale = torch.tensor([width, height, width, height], dtype=torch.float32, device=device)
+        ignore = torch.zeros(b, h, w, dtype=torch.bool, device=device)
         for i, t in enumerate(targets):
             keep = t["labels"] >= 0
+            for x1, y1, x2, y2 in (t["boxes"][~keep].to(device) * scale).tolist():
+                ignore[i] |= (
+                    (xs.view(1, -1) >= x1)
+                    & (xs.view(1, -1) <= x2)
+                    & (ys.view(-1, 1) >= y1)
+                    & (ys.view(-1, 1) <= y2)
+                )
             boxes = t["boxes"][keep].to(device) * scale
             labels = t["labels"][keep].to(device)
             if not len(boxes):
@@ -223,9 +241,10 @@ class DetectLitModule(LightningModule):
 
         p = heat_logits[:, 0].sigmoid().clamp(1e-4, 1 - 1e-4)
         pos = heat_t == 1
+        neg = ~pos & ~ignore
         loss_heat = -(
             (torch.log(p) * (1 - p) ** 2)[pos].sum()
-            + (torch.log(1 - p) * p**2 * (1 - heat_t) ** 4)[~pos].sum()
+            + (torch.log(1 - p) * p**2 * (1 - heat_t) ** 4)[neg].sum()
         ) / pos.sum().clamp(min=1)
 
         region = weight > 0
@@ -262,10 +281,16 @@ class DetectLitModule(LightningModule):
         probs = self.restrict(logits, world).softmax(dim=2)
         p, labels = probs.max(dim=2)
         frames = []
+        building = torch.tensor(self.class_building, dtype=torch.bool, device=labels.device)
         for i, meta in enumerate(metas):
             w, h = meta["size"]
             scale = torch.tensor([w, h, w, h], dtype=torch.float32)
             keep = scores[i] > 0
+            # A screen whose labels cover only units (or only buildings) is not charged for the other kind.
+            if meta.get("scope") == "units":
+                keep &= ~building[labels[i]]
+            elif meta.get("scope") == "buildings":
+                keep &= building[labels[i]]
             frames.append(
                 Frame(
                     id=str(meta["id"]),
@@ -278,6 +303,7 @@ class DetectLitModule(LightningModule):
                     path=str(meta.get("path", "")),
                     screen=str(meta.get("screen", "")),
                     gt_styles=list(meta.get("styles", [])),
+                    scope=str(meta.get("scope", "")),
                 )
             )
         return frames
@@ -365,15 +391,39 @@ class DetectLitModule(LightningModule):
         out = Path(self.trainer.default_root_dir)
         out.mkdir(parents=True, exist_ok=True)
         report = {**self._report(result), "screens": screens, "styles": self._styles()}
+        report["building_types"] = self._building_types()
         (out / "detect_report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8"
         )
         self._review(out / "detect_review.png")
 
+    def _building_types(self) -> dict[str, Any] | None:
+        """Score the building screens again with each class replaced by its building type, so a right building at the wrong level counts as right."""
+        frames = [f for f in self._frames if f.scope == "buildings"]
+        if not frames:
+            return None
+        types = torch.tensor(self.class_type)
+
+        def by_type(labels: torch.Tensor) -> torch.Tensor:
+            return torch.where(labels >= 0, types[labels.clamp(min=0)], labels)
+
+        copies = [
+            dataclasses.replace(f, gt_labels=by_type(f.gt_labels), labels=by_type(f.labels))
+            for f in frames
+        ]
+        result = score_frames(copies, self.iou_threshold, self.score_threshold)
+        self.log("test/building_type/map50", result["map50"])
+        self.log("test/building_type/right", result["right"] / max(1, result["boxes"]))
+        return {k: v for k, v in result.items() if k != "ap50"}
+
     def _name(self, index: int) -> str:
         if self.labels is None:
             return str(index)
-        return str(self.labels["classes"][index]["en"])
+        c = self.labels["classes"][index]
+        if c.get("kind") == "building":
+            a, b = c["levels"]
+            return f"{c['en']} {a}" if a == b else f"{c['en']} {a}-{b}"
+        return str(c["en"])
 
     def _styles(self) -> dict[str, dict[str, int]]:
         """Count the outcomes of the labelled boxes by the style of their picture."""

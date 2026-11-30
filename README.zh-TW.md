@@ -6,7 +6,7 @@
 
 </div>
 
-為 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落衝突》視覺模型：戰鬥卡片分類器，以及在任何畫面上找出單位圖片的偵測器，以 PyTorch Lightning + Hydra 訓練、以 `uv` 管理。專案由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 建立，保留其 MNIST 範例作為模板的端到端檢查。
+為 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落衝突》視覺模型：戰鬥卡片分類器，以及在任何畫面上找出單位圖片與主村莊建築（附等級）的偵測器，以 PyTorch Lightning + Hydra 訓練、以 `uv` 管理。專案由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 建立，保留其 MNIST 範例作為模板的端到端檢查。
 
 其他語言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -48,6 +48,7 @@ data/coc/
 ├── cardrec/               真實戰鬥卡片與其標註
 ├── scout/day/             其他玩家主村莊的真實畫面
 ├── icon_exams/            測試偵測器用的標註畫面
+├── building_exams/        測試建築類別用的標註村莊畫面
 └── backgrounds/           空村莊畫面
 ```
 
@@ -84,7 +85,7 @@ buildings/19.32.4/
 
 每棟建築在村莊地圖上的樣子，透明 PNG，以遊戲自己的比例繪出（19.32.4 共 4,897 張）。`manifest.json` 含 `game_version`、`tile_units`（地圖一格涵蓋多少個圖片像素：56）與 `images`，每張圖一筆：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最後一種是村莊的草地與地面，屬於背景）、`name`、`en`、`zh`（遊戲沒有命名時為 null）、`data_id`（同樣可能為 null）、`class_id`、`levels`（外觀相同的第一級與最後一級）、`variant`、`footprint`（`[寬, 高]`，單位是格，`decoration` 與 `ground` 為 null）、`anchor`（`[x, y]`，圖片中其佔地後角所在的像素，見[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)）與 `export`。
 
-`variant` 為 `base` 表示一般圖。會瞄準的防禦建築有 `turret00` 到 `turret15`（16 個方向），有第二種模式的另有 `alt_base` 與 `alt_turret00` 到 `alt_turret15`；礦與倉庫有 `empty`、`half`、`full`；城牆零件是 `post`、`link1` 到 `link3` 與 `corner*`。目前沒有訓練程式碼讀這個資料夾，它是為合成村莊畫面準備的。
+`variant` 為 `base` 表示一般圖。會瞄準的防禦建築有 `turret00` 到 `turret15`（16 個方向），有第二種模式的另有 `alt_base` 與 `alt_turret00` 到 `alt_turret15`；礦與倉庫有 `empty`、`half`、`full`；城牆零件是 `post`、`link1` 到 `link3` 與 `corner*`。[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)的合成村莊畫面就是用這個資料夾畫的。
 
 ### `cardrec/`
 
@@ -112,21 +113,25 @@ icon_exams/
 
 `screen` 是畫面種類（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是單位英文名稱，不計入成績的框為 null，`style` 是圖片的畫法。
 
+### `building_exams/`
+
+版面與 `icon_exams/` 相同，是不同村莊的真實主村莊戰鬥或偵查畫面，每棟建築都框起來。`unit` 放建築在 buildings manifest 裡的 `class_id`（如 `Cannon_13`），藏得太深而不值得要求偵測器找到的建築為 null；`screen` 是 `village`，`style` 是佔地（`2x2`、`3x3` 或 `4x4`）。框涵蓋建築圖片露出的部分，被 HUD 或卡片列遮住的地方會被切掉。城牆、陷阱、障礙物與裝飾不框。
+
 ### `backgrounds/`
 
-空的主村莊整張 1600 x 900 PNG 畫面：沒有建築，沒有軍隊。它們是合成村莊畫面的底圖。`empty-base-edit-as-left.png` 是畫著格線的佈局編輯畫面，下方的 26.0 px 格寬就是在這張上量的。
+空的主村莊整張 1600 x 900 PNG 畫面：沒有建築，沒有軍隊。`empty-base-edit-as-left.png` 是畫著格線的佈局編輯畫面，下方的 26.0 px 格寬就是在這張上量的；村莊偵測器把它的地面（按鈕之間、托盤之上的部分）墊在部分合成村莊底下，這裡沒有其他檔案會被讀取。
 
 ### 資料從哪來
 
-| 資料夾                    | 產生方式                                                    | 需要                                                                                                                  |
-| ------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `icons/`                  | `ai_coc dataset icons --dir data/coc/icons`                 | Windows、已開啟並裝好遊戲的 MuMu Player 12 或 LDPlayer 14（它從模擬器上讀遊戲自己的檔案）；不碰畫面，不花資源         |
-| `buildings/`              | `ai_coc dataset buildings --dir data/coc/buildings`         | 同上；需要幾分鐘                                                                                                      |
-| `scout/day/`              | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | 同上，遊戲須為 1600x900，而且它會操作遊戲：一個對手接一個對手搜尋，每次搜尋都花金幣（`--keep-gold` 設定停下來的底線） |
-| `cardrec/`、`icon_exams/` | 人工或 agent 標註                                           | 無法重新產生                                                                                                          |
-| `backgrounds/`            | 空村莊的截圖，手動保存                                      | 無法重新產生                                                                                                          |
+| 資料夾                                       | 產生方式                                                    | 需要                                                                                                                  |
+| -------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `icons/`                                     | `ai_coc dataset icons --dir data/coc/icons`                 | Windows、已開啟並裝好遊戲的 MuMu Player 12 或 LDPlayer 14（它從模擬器上讀遊戲自己的檔案）；不碰畫面，不花資源         |
+| `buildings/`                                 | `ai_coc dataset buildings --dir data/coc/buildings`         | 同上；需要幾分鐘                                                                                                      |
+| `scout/day/`                                 | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | 同上，遊戲須為 1600x900，而且它會操作遊戲：一個對手接一個對手搜尋，每次搜尋都花金幣（`--keep-gold` 設定停下來的底線） |
+| `cardrec/`、`icon_exams/`、`building_exams/` | 人工或 agent 標註                                           | 無法重新產生                                                                                                          |
+| `backgrounds/`                               | 空村莊的截圖，手動保存                                      | 無法重新產生                                                                                                          |
 
-`icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同一版本再跑一次會整個換掉。遊戲更新後兩個都重跑一次；`scout` 與標註資料夾不受影響。`cardrec/`、`icon_exams/` 與 `backgrounds/` 無法重新產生，請自行備份。
+`icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同一版本再跑一次會整個換掉。遊戲更新後兩個都重跑一次；`scout` 與標註資料夾不受影響。`cardrec/`、`icon_exams/`、`building_exams/` 與 `backgrounds/` 無法重新產生，請自行備份。
 
 ## 村莊地圖幾何
 
@@ -226,6 +231,26 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 - **解碼**：去掉分數為 0 的列；把 `world` 不是畫面上那座村莊的類別 logit 設為負無限大，取 softmax，保留最佳類別與其機率 `p`；偵測的最終分數是 `score x p`，低於 0.7 的不是單位圖片。不需要 NMS：網路只保留分數高於周圍八格的格子，並丟掉與更強的框重疊超過一半（IoU 0.5）的框，所以一張圖片只會產生一列。框乘以畫面寬高即為像素座標。
 
 標籤對照的 `input` 與 `output` 區段也記載這些數字。
+
+## 村莊偵測器
+
+同一個網路也找出主村莊的建築，並附上等級：buildings manifest 裡每一種外觀一個類別（所有 `kind: building`、`world: day` 的 `class_id`，遊戲版本 19.32.4 共 487 個），涵蓋其 `levels` 內的等級，排在 144 個單位類別之後。城牆、陷阱、障礙物、裝飾與建築大師基地的建築不是類別。
+
+沒有任何來源提供真實畫面上建築的位置，所以只用合成畫面訓練，由[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)用 `buildings/` 的圖畫出：
+
+- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。40 到 120 棟隨機類別與樣式（砲塔方向、填充程度、另一種模式）的建築，放在 44 格見方內合法且互不重疊的佔地上，有的分散，有的往中間擠，有的底下墊一塊較暗的佔地色塊；成段與成圈的城牆及其連接段、多半落在外圍一圈的障礙物與裝飾，一律不框。沒有陷阱：對手的陷阱是看不見的。
+- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `scout/day/` 與 `cardrec/frames/` 的真實主村莊畫面切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面站在沒有建築的村莊上，所以沒有任何未框的建築會進到網路；不再有真實畫面借出戰場，`scout/day/` 空出來可以拿來測試。
+
+測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `building_exams/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
+
+```bash
+uv run --no-sync train experiment=village data.num_workers=24
+uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+```
+
+輸入與解碼都和單位偵測器相同，只是每張輸出 300 列而不是 100 列（一座滿的基地有遠超過 100 棟建築），每列 631 個 logit。標籤對照先列單位再列建築：建築的項目有 `kind: building`、其 `class_id`、`levels` 與 `footprint`。每個建築類別都是 `day` 類別，所以在建築大師基地畫面上沒有任何一個能勝出。
 
 ## 執行訓練
 

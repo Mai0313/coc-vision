@@ -6,7 +6,7 @@
 
 </div>
 
-Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc), a battle-card classifier and a detector of unit pictures on any screen, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
+Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc), a battle-card classifier and a detector of unit pictures on any screen and of home village buildings with their level, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
 
 Other Languages: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -48,6 +48,7 @@ data/coc/
 ├── cardrec/                   real battle cards with their labels
 ├── scout/day/                 real screens of other players' home villages
 ├── icon_exams/                labelled screens for testing the detector
+├── building_exams/            labelled village screens for testing the building classes
 └── backgrounds/               empty-village screens
 ```
 
@@ -84,7 +85,7 @@ buildings/19.32.4/
 
 Transparent PNGs of every building as the village map draws it, at the game's own scale (4,897 for 19.32.4). `manifest.json` holds `game_version`, `tile_units` (how many picture pixels one map tile spans: 56) and `images`, one entry per picture: `file`, `world`, `kind` (`building`, `wall`, `trap`, `obstacle`, `decoration` or `ground`, the last being the village's grass and floor, a background), `name`, `en`, `zh` (null where the game names nothing), `data_id` (null likewise), `class_id`, `levels` (first and last level that look alike), `variant`, `footprint` (`[width, height]` in tiles, null for `decoration` and `ground`), `anchor` (`[x, y]`, the pixel in the picture where its footprint's back corner sits; see [Village Map Geometry](#village-map-geometry)) and `export`.
 
-`variant` is `base` for the plain picture. A defence that aims has `turret00` to `turret15` (16 directions) and, with a second mode, `alt_base` and `alt_turret00` to `alt_turret15`; a mine or storage has `empty`, `half` and `full`; wall pieces are `post`, `link1` to `link3` and `corner*`. No training code reads this folder yet; it is for synthetic village screens.
+`variant` is `base` for the plain picture. A defence that aims has `turret00` to `turret15` (16 directions) and, with a second mode, `alt_base` and `alt_turret00` to `alt_turret15`; a mine or storage has `empty`, `half` and `full`; wall pieces are `post`, `link1` to `link3` and `corner*`. The [village detector](#village-detector) draws its synthetic village screens from this folder.
 
 ### `cardrec/`
 
@@ -112,21 +113,25 @@ icon_exams/
 
 `screen` is the kind of screen (`army`, `donate` and so on), `box` is `[x1, y1, x2, y2]` in pixels, `unit` the English unit name or null for a box nobody is charged for, and `style` how the picture is drawn.
 
+### `building_exams/`
+
+The same layout as `icon_exams/`, for real home village battle or scout screens of different villages with every building boxed. `unit` holds the building's `class_id` from the buildings manifest (such as `Cannon_13`), or null for a building too hidden to charge a detector for; `screen` is `village` and `style` the footprint (`2x2`, `3x3` or `4x4`). A box spans what shows of the building's picture, clipped where the HUD or the card row covers it. Walls, traps, obstacles and decorations are not boxed.
+
 ### `backgrounds/`
 
-Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. They are the backdrop for synthetic village screens. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on.
+Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on; the village detector lays its floor (between the editor's buttons and above its tray) under some synthetic villages and reads no other file here.
 
 ### Where it comes from
 
-| Folder                    | Producer                                                    | Needs                                                                                                                                                                   |
-| ------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `icons/`                  | `ai_coc dataset icons --dir data/coc/icons`                 | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing              |
-| `buildings/`              | `ai_coc dataset buildings --dir data/coc/buildings`         | the same; a few minutes                                                                                                                                                 |
-| `scout/day/`              | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
-| `cardrec/`, `icon_exams/` | labelled by hand or by an agent                             | cannot be regenerated                                                                                                                                                   |
-| `backgrounds/`            | screenshots of an empty village, kept by hand               | cannot be regenerated                                                                                                                                                   |
+| Folder                                       | Producer                                                    | Needs                                                                                                                                                                   |
+| -------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `icons/`                                     | `ai_coc dataset icons --dir data/coc/icons`                 | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing              |
+| `buildings/`                                 | `ai_coc dataset buildings --dir data/coc/buildings`         | the same; a few minutes                                                                                                                                                 |
+| `scout/day/`                                 | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
+| `cardrec/`, `icon_exams/`, `building_exams/` | labelled by hand or by an agent                             | cannot be regenerated                                                                                                                                                   |
+| `backgrounds/`                               | screenshots of an empty village, kept by hand               | cannot be regenerated                                                                                                                                                   |
 
-`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and the labelled folders keep working. `cardrec/`, `icon_exams/` and `backgrounds/` cannot be regenerated, so back them up.
+`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and the labelled folders keep working. `cardrec/`, `icon_exams/`, `building_exams/` and `backgrounds/` cannot be regenerated, so back them up.
 
 ## Village Map Geometry
 
@@ -226,6 +231,26 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 - **Decoding**: drop the rows whose score is 0; set the logits of the classes whose `world` is not the village on screen to minus infinity, take the softmax, and keep the best class and its probability `p`; a detection's final score is `score x p`, and those under 0.7 are not unit pictures. No NMS is needed: the network keeps only the cells whose score beats their eight neighbours and drops a box that overlaps a stronger one by more than half (IoU 0.5), so a picture yields one row. Multiply the boxes by the screen's width and height for pixels.
 
 The label map's `input` and `output` sections repeat these numbers.
+
+## Village Detector
+
+The same network also finds the home village's buildings, each with its level: one class per look in the buildings manifest (every `kind: building`, `world: day` `class_id`, 487 for game version 19.32.4), which covers the levels in its `levels`, after the 144 unit classes. Walls, traps, obstacles, decorations and the builder base's buildings are not classes.
+
+No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `buildings/`:
+
+- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. 40 to 120 buildings of random classes and variants (turret directions, fills, alternate modes) on legal, non-overlapping footprints inside the 44-tile square, spread out or packed toward the middle, some on a darker footprint patch; wall runs and rings with their links, obstacles mostly in the outer strip and decorations, all unboxed. No traps: an opponent's are hidden.
+- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from the real day screens in `scout/day/` and `cardrec/frames/` (whatever stays the same across them; the building exams' screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, `scout/day/` is free for testing.
+
+It is tested on the unit exams as before, each screen charged only for unit pictures, and on `building_exams/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
+
+```bash
+uv run --no-sync train experiment=village data.num_workers=24
+uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+```
+
+The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 631 logits per row. The label map lists the units, then the buildings: a building's entry has `kind: building`, its `class_id`, `levels` and `footprint`. Every building class is a `day` class, so on a builder base screen none can win.
 
 ## Training
 

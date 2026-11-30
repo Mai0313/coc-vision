@@ -11,6 +11,12 @@ from torch.utils.data import Dataset, DataLoader, ConcatDataset
 from coc_vision.data.components.synth import SynthConfig
 from coc_vision.data.components.units import Unit, load_units
 from coc_vision.data.components.screen_synth import SCREEN_H, SCREEN_W, ScreenConfig
+from coc_vision.data.components.village_synth import (
+    Building,
+    VillageConfig,
+    build_hud,
+    load_buildings,
+)
 from coc_vision.data.components.unit_icon_datasets import (
     ScreenFolder,
     BattleScreens,
@@ -30,9 +36,9 @@ def _plain(values: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class UnitIconDataModule(LightningDataModule):
-    """Synthetic screens with unit pictures for training and validation, real labelled screens for testing.
+    """Synthetic screens with unit pictures, and optionally village buildings, for training and validation; real labelled screens for testing.
 
-    Training and validation draw whole screens with synthetic unit pictures (a battle card row, or tiles on menus) over real battlefield. Testing reads the real battle screens whose cards were labelled by hand (`battle_dir`) and the real screens of other kinds whose unit pictures were boxed by hand (`exams_dir`), whichever exist, and falls back to the synthetic validation set when neither does. Prediction reads every screen in `predict_dir`.
+    Training and validation draw whole screens with synthetic unit pictures (a battle card row, or tiles on menus) over real battlefield. Given `buildings_dir`, the battlefield is a synthetic home village instead and every home village building is a class after the units: day battle screens box each building with its class, under the HUD cut from `hud_dirs`. Testing reads the real battle screens whose cards were labelled by hand (`battle_dir`), the real screens of other kinds whose unit pictures were boxed by hand (`exams_dir`) and the real village screens whose buildings were boxed (`building_exams_dir`), whichever exist, and falls back to the synthetic validation set when none does. Prediction reads every screen in `predict_dir`.
 
     Args:
         icons_dir: Directory with the icons' `manifest.json`.
@@ -53,6 +59,11 @@ class UnitIconDataModule(LightningDataModule):
         seed: Seed of the fixed validation set.
         predict_dir: Directory of screens to predict on, or `None` for the test set.
         default_world: Village of the prediction screens its `worlds.tsv` does not name.
+        buildings_dir: The buildings folder's version directory, or `None` for units only.
+        building_exams_dir: Directory with labelled village screens (`labels.json`, `frames/`), or `None`.
+        hud_dirs: Directories of real day battle or scout screens of different villages the HUD is cut from; the building exams' screens and the night screens a `worlds.tsv` names are left out.
+        editor_ground: The empty layout-editor screen some villages stand on, or `None`.
+        village: Overrides of the village layout's ranges (`VillageConfig` fields).
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -75,12 +86,18 @@ class UnitIconDataModule(LightningDataModule):
         seed: int = 0,
         predict_dir: str | None = None,
         default_world: str = "day",
+        buildings_dir: str | None = None,
+        building_exams_dir: str | None = None,
+        hud_dirs: Sequence[str] = (),
+        editor_ground: str | None = None,
+        village: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         background_box = tuple(int(v) for v in background_box) if background_box else None
         fonts = tuple(str(f) for f in fonts)
         image_size = (int(image_size[0]), int(image_size[1]))
-        synth, screen = _plain(synth), _plain(screen)
+        hud_dirs = tuple(str(d) for d in hud_dirs)
+        synth, screen, village = _plain(synth), _plain(screen), _plain(village)
         self.save_hyperparameters(logger=False)
         self.icons_dir = Path(icons_dir)
         self.battle_dir = Path(battle_dir) if battle_dir else None
@@ -100,17 +117,28 @@ class UnitIconDataModule(LightningDataModule):
         self.seed = seed
         self.predict_dir = Path(predict_dir) if predict_dir else None
         self.default_world = default_world
+        self.buildings_dir = Path(buildings_dir) if buildings_dir else None
+        self.building_exams_dir = Path(building_exams_dir) if building_exams_dir else None
+        self.hud_dirs = [Path(d) for d in hud_dirs]
+        self.editor_ground = editor_ground
+        self.village = VillageConfig(**village)
         self.batch_size_per_device = batch_size
         self.units: list[Unit] = load_units(self.icons_dir)
+        self.buildings: list[Building] = (
+            load_buildings(self.buildings_dir, first_index=len(self.units))
+            if self.buildings_dir is not None
+            else []
+        )
         self.data_train: Dataset[Any] | None = None
         self.data_val: Dataset[Any] | None = None
         self.data_test: Dataset[Any] | None = None
         self.data_predict: Dataset[Any] | None = None
+        self._hud = None
 
     @property
     def num_classes(self) -> int:
-        """Return the number of unit classes."""
-        return len(self.units)
+        """Return the number of classes: the units, then the buildings."""
+        return len(self.units) + len(self.buildings)
 
     @property
     def labels(self) -> dict[str, Any]:
@@ -130,8 +158,27 @@ class UnitIconDataModule(LightningDataModule):
                 "width": self.image_size[1],
                 "frame": {"width": SCREEN_W, "height": SCREEN_H},
             },
-            "classes": [u.to_dict() for u in self.units],
+            "classes": [u.to_dict() for u in self.units] + [b.to_dict() for b in self.buildings],
         }
+
+    def _hud_frames(self) -> list[Path]:
+        """Return the real day screens the HUD is cut from, none of them a building exam."""
+        exams: set[str] = set()
+        if self.building_exams_dir is not None and (self.building_exams_dir / "labels.json").is_file():
+            listing = json.loads((self.building_exams_dir / "labels.json").read_text(encoding="utf-8"))
+            exams = {Path(s["file"]).stem for s in listing["screens"]}
+        frames: dict[str, Path] = {}
+        for folder in self.hud_dirs:
+            night: set[str] = set()
+            if (folder / "worlds.tsv").is_file():
+                for line in (folder / "worlds.tsv").read_text(encoding="utf-8").splitlines():
+                    stem, _, world = line.strip().partition("\t")
+                    if world == "night":
+                        night.add(stem)
+            for p in sorted(folder.glob("*.png")) if folder.is_dir() else []:
+                if p.stem not in exams and p.stem not in night:
+                    frames.setdefault(p.stem, p)
+        return list(frames.values())
 
     def _synthetic(self, length: int, seed: int | None) -> SyntheticScreens:
         backgrounds: list[Path] = []
@@ -149,6 +196,11 @@ class UnitIconDataModule(LightningDataModule):
             screen=self.screen,
             seed=seed,
             augment=seed is None,
+            buildings=self.buildings,
+            buildings_dir=self.buildings_dir,
+            hud=self._hud,
+            editor_ground=self.editor_ground,
+            village=self.village,
         )
 
     def setup(self, stage: str | None = None) -> None:
@@ -169,6 +221,11 @@ class UnitIconDataModule(LightningDataModule):
                 raise RuntimeError(msg)
             self.batch_size_per_device = self.batch_size // self.trainer.world_size
         if self.data_train is None:
+            self._hud = None
+            if self.buildings:
+                frames = self._hud_frames()
+                # Fewer frames than this leave pieces of their villages in the HUD.
+                self._hud = build_hud(frames) if len(frames) >= 8 else None
             self.data_train = self._synthetic(self.train_size, seed=None)
             self.data_val = self._synthetic(self.val_size, seed=self.seed)
             exams: list[Dataset[Any]] = []
@@ -176,6 +233,16 @@ class UnitIconDataModule(LightningDataModule):
                 exams.append(BattleScreens(self.battle_dir, self.units, self.image_size))
             if self.exams_dir is not None and (self.exams_dir / "labels.json").is_file():
                 exams.append(LabelledScreens(self.exams_dir, self.units, self.image_size))
+            if (
+                self.buildings
+                and self.building_exams_dir is not None
+                and (self.building_exams_dir / "labels.json").is_file()
+            ):
+                exams.append(
+                    LabelledScreens(
+                        self.building_exams_dir, self.units, self.image_size, self.buildings
+                    )
+                )
             self.data_test = ConcatDataset(exams) if exams else self.data_val
         # Only prediction reads `predict_dir`, so a machine without it can still train and test.
         if stage == "predict" and self.data_predict is None:
