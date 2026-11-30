@@ -24,7 +24,8 @@ net:
   min_score: 0.05
   nms_iou: 0.5
 
-score_threshold: 0.3
+# least final score (centre score x class probability) a detection needs; 0.7 is the lowest at which the real-screen exams named no box wrong (2026-11-30): 0.3 named 15 wrong, mostly hero skins and siege side views, and 0.8 lost 20 more right boxes than 0.7
+score_threshold: 0.7
 iou_threshold: 0.5
 label_smoothing: 0.1
 box_weight: 2.0

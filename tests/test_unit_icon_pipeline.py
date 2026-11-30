@@ -114,6 +114,8 @@ def test_unit_icon_detector_train_evaluate_predict_export(
     )
     with open_dict(cfg_export):
         cfg_export.output_path = str(export_dir / "detect.onnx")
+        # Differs from the training run's threshold, which the label file must not keep.
+        cfg_export.model.score_threshold = 0.9
     HydraConfig().set_config(cfg_export)
     export_metrics, objects = export(cfg_export)
     assert export_metrics["samples"] == 3
@@ -122,3 +124,4 @@ def test_unit_icon_detector_train_evaluate_predict_export(
     assert len(labels["classes"]) == 10
     assert labels["input"]["width"] == 288
     assert labels["output"]["max_detections"] == 100
+    assert labels["output"]["score_threshold"] == 0.9

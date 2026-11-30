@@ -112,6 +112,30 @@ def _verify_onnx_model(
     return result
 
 
+def _write_labels(model: LightningModule, output_path: Path) -> Path | None:
+    """Write the module's label map beside the exported model.
+
+    The map is saved again from the module as configured, which the graph was traced from, so a decoding setting such as the score threshold follows the config rather than the training run.
+
+    Args:
+        model: Module whose checkpoint's label map is already restored.
+        output_path: Path to the exported `.onnx` file.
+
+    Returns:
+        Path to the `.labels.json` file, or `None` if the module keeps no label map.
+    """
+    saved: dict[str, Any] = {}
+    model.on_save_checkpoint(saved)
+    if saved.get("labels") is None:
+        return None
+    labels_path = output_path.with_suffix(".labels.json")
+    labels_path.write_text(
+        json.dumps(saved["labels"], ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    log.info(f"Wrote the label map to <{labels_path}>")
+    return labels_path
+
+
 @task_wrapper
 def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     """Export a Lightning checkpoint to ONNX and optionally verify numerical parity.
@@ -142,6 +166,7 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
         msg = f"Invalid checkpoint format at {cfg.ckpt_path}: expected a dict with 'state_dict'."
         raise ValueError(msg)
     model.load_state_dict(checkpoint["state_dict"])
+    model.on_load_checkpoint(checkpoint)
     model.eval()
 
     net = getattr(model, "net", None)
@@ -177,13 +202,7 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     onnx.checker.check_model(str(output_path))
     log.info(f"Validated ONNX model at <{output_path}>")
 
-    labels_path: Path | None = None
-    if checkpoint.get("labels") is not None:
-        labels_path = output_path.with_suffix(".labels.json")
-        labels_path.write_text(
-            json.dumps(checkpoint["labels"], ensure_ascii=False, indent=1), encoding="utf-8"
-        )
-        log.info(f"Wrote the label map to <{labels_path}>")
+    labels_path = _write_labels(model, output_path)
 
     verification: dict[str, float] | None = None
     if cfg.get("verify", True):
