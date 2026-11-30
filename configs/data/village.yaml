@@ -11,4 +11,4 @@ editor_ground: ${paths.coc_data_dir}/screens/backgrounds/empty-base-edit-as-left
 # real screens carry unboxed buildings, so none lends its battlefield any more
 backgrounds_dir: null
 village: {}
-num_workers: 24
+num_workers: 6

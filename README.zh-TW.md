@@ -290,7 +290,7 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `exams/villages/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
 
 ```bash
-uv run --no-sync train experiment=village data.num_workers=24
+uv run --no-sync train experiment=village
 uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
 uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
