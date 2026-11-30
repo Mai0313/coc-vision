@@ -1,0 +1,27 @@
+# @package _global_
+
+# to write a synthetic screen set to data/coc/synthetic/<name>/ (stopped runs resume):
+# uv run --no-sync synthesize name=village-a count=2000
+
+defaults:
+  - _self_
+  - data: village
+  - paths: default
+  - hydra: default
+
+  # optional local config for machine/user specific settings, excluded from version control
+  - optional local: default
+
+task_name: "synthesize"
+
+# the set's folder name under synthetic/
+name: ???
+out_dir: ${paths.coc_data_dir}/synthetic/${name}
+# screens the set holds when done; a larger count on a finished set draws the rest
+count: 2000
+# screen i is drawn from (seed, i); the validation set uses data.seed, so keep this one apart
+seed: 1
+# worker processes, each below normal priority so the PC stays usable
+workers: 6
+# JPEG quality of the written screens; the blur, noise and compression of training stay a load-time augmentation
+quality: 92

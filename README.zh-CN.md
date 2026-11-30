@@ -49,13 +49,15 @@ data/coc/
 ├── screens/                真实画面，未标注
 │   ├── scout/day/          其他玩家主村庄的真实画面
 │   └── backgrounds/        空村庄画面
+├── synthetic/              本 repo 画出的合成画面，可重新生成
+│   └── <名称>/             一组合成画面
 └── exams/                  有标注的真实画面，无法取代
     ├── battle_cards/       真实战斗卡片与其标注
     ├── menus/              测试检测器用的标注画面
     └── villages/           测试建筑类别用的标注村庄画面
 ```
 
-按数据来源分成三组。`art/` 切自游戏本身的文件，可以随时重新生成。`screens/` 是没人标注过的真实画面。`exams/` 是有标注的真实画面，由人工或 agent 标注，无法重新生成，请自行备份。
+按数据来源分成四组。`art/` 切自游戏本身的文件，可以随时重新生成。`screens/` 是没人标注过的真实画面。`exams/` 是有标注的真实画面，由人工或 agent 标注，无法重新生成，请自行备份。`synthetic/` 放本 repo 用 `art/` 与 `screens/` 画出的合成画面组，每组都记下怎么重画一次。
 
 `paths.coc_data_dir` 可以整个搬走。每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次，或单次运行传入：
 
@@ -126,6 +128,27 @@ exams/menus/
 
 空的主村庄整张 1600 x 900 PNG 画面：没有建筑，没有军队。`empty-base-edit-as-left.png` 是画着格线的布局编辑画面，下方的 26.0 px 格宽就是在这张上量的；村庄检测器把它的地面（按钮之间、托盘之上的部分）垫在部分合成村庄底下，这里没有其他文件会被读取。
 
+### `synthetic/<名称>/`
+
+```text
+synthetic/<名称>/
+├── set.json      这组是怎么画的
+├── labels.json   每张画面的框，格式同 exams/*/labels.json
+├── hud.png       盖在主村庄战斗画面上的 HUD
+└── frames/       <index>.jpg，1024 x 576
+```
+
+由 `synthesize` 一次写出的一组合成画面，种类与比例和[村庄检测器](#%E6%9D%91%E5%BA%84%E6%A3%80%E6%B5%8B%E5%99%A8)训练时实时画的一样：村庄建筑都框起来并带卡片列的主村庄战斗画面、菜单画面、建筑大师基地画面，建筑涵盖每个等级。画面是干净的，尺寸就是网络的输入大小，JPEG 质量为 `quality`（默认 92）：训练时加的模糊、噪声与压缩不在里面。
+
+`labels.json` 和 `exams/*/labels.json` 一样列出 `screens`：`frames/` 下的 `file`、`screen`（`battle` 或 `menu`）、`world` 与 `boxes`，另外每张画面带 `index`。每个框有 `box`（画面的像素坐标）、`unit`（单位的英文名或建筑的 `class_id`；藏得太深而不值得要求检测器找到的建筑为 null）、`key`（label map 里该类别的 key，同样情况为 null）与 `style`（单位图片为 `battle` 或 `tile`，建筑为占地，null 框为 `building`）。
+
+`set.json` 记录 `seed`、`count`、`image_size`、`quality`、画这组用的数据设置（路径相对于 `data/coc/`）、切 HUD 用的画面、按顺序排列的类别 key 与 commit。第 `i` 张只由 seed 与 `i` 决定，HUD 只切一次并存成 `hud.png`，所以中断的运行会从中断处接着画，`count` 调大会补上缺的画面，同一个 commit 与设置会画出同一组；用不同设置写进同一个文件夹会被拒绝。
+
+```bash
+uv run --no-sync synthesize name=village-a count=2000             # 6 个 worker 进程，优先级低于普通
+uv run --no-sync synthesize name=village-a count=20000 workers=12  # 补上缺的画面
+```
+
 ### 数据从哪来
 
 | 文件夹                                                   | 生成方式                                                            | 需要                                                                                                                  |
@@ -135,6 +158,7 @@ exams/menus/
 | `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | 同上，游戏须为 1600x900，而且它会操作游戏：一个对手接一个对手搜索，每次搜索都花金币（`--keep-gold` 设置停下来的底线） |
 | `exams/battle_cards/`、`exams/menus/`、`exams/villages/` | 人工或 agent 标注                                                   | 无法重新生成                                                                                                          |
 | `screens/backgrounds/`                                   | 空村庄的截图，手动保存                                              | 无法重新生成                                                                                                          |
+| `synthetic/<名称>/`                                      | `uv run --no-sync synthesize name=<名称> count=<n>`                 | `art/` 与 `screens/`；可按 `set.json` 重画                                                                            |
 
 `icons` 与 `buildings` 会在 `--dir` 里建一个以游戏版本命名的文件夹，同一版本再跑一次会整个换掉。游戏更新后两个都重跑一次；`scout` 与 `exams/` 不受影响。`exams/` 无法重新生成，请自行备份，手动保存的 `screens/backgrounds/` 也一样；`art/` 可以重新生成。
 
@@ -243,8 +267,8 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 
 没有任何来源提供真实画面上建筑的位置，所以只用合成画面训练，由[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)用 `art/buildings/` 的图画出：
 
-- **村庄。** manifest 的 `ground` 图片（偶尔也用 `screens/backgrounds/` 里布局编辑画面的地面），调整色调来代表其他场景，每格随机 24 到 30 px，地图中心落在画面中心附近的任意位置。40 到 120 栋随机类别与样式（炮塔方向、填充程度、另一种模式）的建筑，放在 44 格见方内合法且互不重叠的占地上，有的分散，有的往中间挤，有的底下垫一块较暗的占地色块；成段与成圈的城墙及其连接段、多半落在外围一圈的障碍物与装饰，一律不框。没有陷阱：对手的陷阱是看不见的。
-- **画面。** 主村庄战斗画面把每张真实战斗与侦查画面共有的 HUD 盖在村庄上，这个 HUD 是从 `screens/scout/day/` 与 `exams/battle_cards/frames/` 的真实主村庄画面切出来的（各画面之间不变的部分；建筑测试画面不用），写上随机名称与战利品，并像单位检测器一样加上卡片列。被 HUD 或卡片列遮住的建筑，按露出的部分框起来，大半被遮住的建筑是不计入成绩的框。菜单与建筑大师基地画面站在没有建筑的村庄上，所以没有任何未框的建筑会进到网络；不再有真实画面借出战场，`screens/scout/day/` 空出来可以拿来测试。
+- **村庄。** manifest 的 `ground` 图片（偶尔也用 `screens/backgrounds/` 里布局编辑画面的地面），调整色调来代表其他场景，每格随机 24 到 30 px，地图中心落在画面中心附近的任意位置。每个基地有一个等级，各种建筑的数量大约和真实基地一样（一座大本营、最多六座金矿、很少出现隐形电磁塔，因为侦查时看不到），每栋都取该种建筑里最接近这个等级的类别，有些基地则不分等级；城墙也跟着这个等级。四个基地里有三个照玩家的盖法挤在一起：一个大小刚好以真实基地的密度装下所有建筑的方格，四周与中间有城墙，建筑放在里面，墓碑散在建筑之间，挤不进去的放到城墙外。其余的建筑散在 44 格见方内或往中间挤，配上成段与成圈的城墙。样式随机（炮塔方向、填充程度、另一种模式），有的建筑底下垫一块较暗的占地色块，障碍物多半落在外围一圈，装饰到处都有，一律不框。没有陷阱：对手的陷阱是看不见的。建筑周围一格内战斗时不能下兵的地面会变暗，常常是一格一格的棋盘纹，外面围一条细红线；部落城堡上方多半有部落徽章（带等级）和大字描边的部落名称。
+- **画面。** 主村庄战斗画面把每张真实战斗与侦查画面共有的 HUD 盖在村庄上，这个 HUD 是从 `screens/scout/day/` 与 `exams/battle_cards/frames/` 的真实主村庄画面中最多 48 张切出来的（各画面之间不变的部分；建筑测试画面不用），写上随机名称与战利品，并像单位检测器一样加上卡片列。被 HUD 或卡片列遮住的建筑，按露出的部分框起来，大半被遮住的建筑是不计入成绩的框。菜单与建筑大师基地画面站在没有建筑的村庄上，所以没有任何未框的建筑会进到网络；不再有真实画面借出战场，`screens/scout/day/` 空出来可以拿来测试。
 
 测试仍用单位测试画面，每张画面只对单位图片计分；也用 `exams/villages/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
 

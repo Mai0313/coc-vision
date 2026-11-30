@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 from pathlib import Path
 from collections.abc import Sequence
 
 from lightning import LightningDataModule
+import numpy as np
 from torch.utils.data import Dataset, DataLoader, ConcatDataset
 
 from coc_vision.data.components.synth import SynthConfig
@@ -24,6 +25,10 @@ from coc_vision.data.components.unit_icon_datasets import (
     SyntheticScreens,
     collate_screens,
 )
+
+
+# Most real screens the HUD is cut from.
+_MAX_HUD_FRAMES = 48
 
 
 def _plain(values: dict[str, Any] | None) -> dict[str, Any]:
@@ -180,7 +185,35 @@ class UnitIconDataModule(LightningDataModule):
                     frames.setdefault(p.stem, p)
         return list(frames.values())
 
-    def _synthetic(self, length: int, seed: int | None) -> SyntheticScreens:
+    def hud_frames(self) -> list[Path]:
+        """Return the real screens the HUD is cut from, or none when too few exist to cut it.
+
+        Returns:
+            The frames, empty when there are no buildings or fewer than eight frames, since fewer leave pieces of their villages in the HUD; at most `_MAX_HUD_FRAMES`, spread evenly over them, since the median of every frame of a growing folder costs gigabytes and changes nothing.
+        """
+        frames = self._hud_frames() if self.buildings else []
+        if len(frames) > _MAX_HUD_FRAMES:
+            step = (len(frames) - 1) / (_MAX_HUD_FRAMES - 1)
+            frames = [frames[round(k * step)] for k in range(_MAX_HUD_FRAMES)]
+        return frames if len(frames) >= 8 else []
+
+    def synthetic(
+        self, length: int, seed: int | None, hud: np.ndarray | None | Literal["build"] = "build"
+    ) -> SyntheticScreens:
+        """Return synthetic screens drawn from this module's art and settings.
+
+        Args:
+            length: Number of screens.
+            seed: When set, screen `i` is the same picture every time and is not colour-jittered; `None` draws new screens with jitter.
+            hud: The HUD to lay over day battle screens, `None` for none, or `"build"` to cut it from `hud_dirs` once.
+
+        Returns:
+            The screens.
+        """
+        if isinstance(hud, str):
+            if self._hud is None and (frames := self.hud_frames()):
+                self._hud = build_hud(frames)
+            hud = self._hud
         backgrounds: list[Path] = []
         if self.backgrounds_dir is not None and self.backgrounds_dir.is_dir():
             backgrounds = sorted(self.backgrounds_dir.glob("*.png"))[: self.max_backgrounds]
@@ -198,7 +231,7 @@ class UnitIconDataModule(LightningDataModule):
             augment=seed is None,
             buildings=self.buildings,
             buildings_dir=self.buildings_dir,
-            hud=self._hud,
+            hud=hud,
             editor_ground=self.editor_ground,
             village=self.village,
         )
@@ -221,13 +254,8 @@ class UnitIconDataModule(LightningDataModule):
                 raise RuntimeError(msg)
             self.batch_size_per_device = self.batch_size // self.trainer.world_size
         if self.data_train is None:
-            self._hud = None
-            if self.buildings:
-                frames = self._hud_frames()
-                # Fewer frames than this leave pieces of their villages in the HUD.
-                self._hud = build_hud(frames) if len(frames) >= 8 else None
-            self.data_train = self._synthetic(self.train_size, seed=None)
-            self.data_val = self._synthetic(self.val_size, seed=self.seed)
+            self.data_train = self.synthetic(self.train_size, seed=None)
+            self.data_val = self.synthetic(self.val_size, seed=self.seed)
             exams: list[Dataset[Any]] = []
             if self.battle_dir is not None and (self.battle_dir / "truth.json").is_file():
                 exams.append(BattleScreens(self.battle_dir, self.units, self.image_size))

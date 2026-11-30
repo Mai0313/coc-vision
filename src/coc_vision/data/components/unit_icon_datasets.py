@@ -145,11 +145,31 @@ class SyntheticScreens(Dataset[Sample]):
                 if self.editor_ground is not None and self.editor_ground.is_file():
                     with Image.open(self.editor_ground) as im:
                         editor = im.convert("RGBA")
-                village = VillageRenderer(self.buildings_dir, self.buildings, editor, self.village)
+                village = VillageRenderer(
+                    self.buildings_dir, self.buildings, editor, self.village, cards.font
+                )
             self._renderer = ScreenRenderer(
                 self.units, icons, cards, backgrounds, self.screen, reuse, village, self.hud
             )
         return self._renderer
+
+    def _rng_for(self, index: int) -> np.random.Generator:
+        if self.seed is not None:
+            return np.random.default_rng([self.seed, index])
+        if self._rng is None:
+            self._rng = np.random.default_rng(torch.initial_seed())
+        return self._rng
+
+    def draw(self, index: int) -> tuple[Image.Image, np.ndarray, np.ndarray, str, str]:
+        """Draw screen `index` at full size, before any degrading or resizing.
+
+        Args:
+            index: Sample index.
+
+        Returns:
+            What `ScreenRenderer.render` returns: the 1600x900 RGB screen, its boxes in screen pixels, their class indices, the village and the kind of screen.
+        """
+        return self._setup().render(self._rng_for(index))
 
     def __getitem__(self, index: int) -> Sample:
         """Draw screen `index`.
@@ -160,14 +180,8 @@ class SyntheticScreens(Dataset[Sample]):
         Returns:
             `(image, target, world, meta)`, world being 0 for day and 1 for night.
         """
-        renderer = self._setup()
-        if self.seed is not None:
-            rng = np.random.default_rng([self.seed, index])
-        else:
-            if self._rng is None:
-                self._rng = np.random.default_rng(torch.initial_seed())
-            rng = self._rng
-        screen, boxes, labels, world = renderer.render(rng)
+        rng = self._rng_for(index)
+        screen, boxes, labels, world, _ = self._setup().render(rng)
         # Blur, noise and compression at the network's size, where they cost a third as much.
         small = screen.resize((self.image_size[1], self.image_size[0]), Image.Resampling.BILINEAR)
         image = to_tensor(degrade(small, rng), self.image_size)

@@ -43,7 +43,7 @@ def test_buildings_stand_on_the_lattice_inside_the_buildable_square(coc_village_
     config = VillageConfig(tile_px=(26.0, 26.0), centre_x=(800.0, 800.0), centre_y=(450.0, 450.0))
     renderer = VillageRenderer(folder, classes, config=config)
     found = 0
-    for seed in range(4):
+    for seed in range(8):
         _, boxes, labels = renderer.render(np.random.default_rng(seed))
         assert set(labels.tolist()) <= set(sizes) | {-1}
         for (x1, y1, x2, y2), label in zip(boxes.tolist(), labels.tolist(), strict=True):
@@ -59,6 +59,41 @@ def test_buildings_stand_on_the_lattice_inside_the_buildable_square(coc_village_
             assert cx / half_w + (cy + (y2 - y1) / 2) / half_h <= 1.02
             found += 1
     assert found > 40
+
+
+@pytest.mark.parametrize("p_packed", [0.0, 1.0])
+def test_a_base_holds_one_town_hall_at_most(coc_village_dir: Path, p_packed: float) -> None:
+    """Packed or scattered, a base holds about as many of each type as real bases do: never two Town Halls."""
+    folder = _buildings_dir(coc_village_dir)
+    classes = load_buildings(folder)
+    hall = next(b.index for b in classes if b.name == "Town Hall")
+    renderer = VillageRenderer(
+        folder, classes, config=VillageConfig(p_packed=p_packed, min_visible=0.0)
+    )
+    halls = [
+        int((renderer.render(np.random.default_rng(seed))[2] == hall).sum()) for seed in range(6)
+    ]
+    assert max(halls) == 1
+
+
+def test_the_deploy_zone_marks_the_ground_around_buildings_only(coc_village_dir: Path) -> None:
+    """The ground a battle forbids deploying on changes around the buildings, and the map's far corner stays as it was."""
+    folder = _buildings_dir(coc_village_dir)
+    classes = load_buildings(folder)
+
+    def screen(p_zone: float) -> np.ndarray:
+        config = VillageConfig(
+            p_zone=p_zone, p_patch=0.0, zone_dark=(0.7, 0.7), tile_px=(26.0, 26.0)
+        )
+        image, _, _ = VillageRenderer(folder, classes, config=config).render(
+            np.random.default_rng(3)
+        )
+        return np.asarray(image, np.int16)
+
+    marked, plain = screen(1.0), screen(0.0)
+    changed = np.abs(marked - plain).sum(-1) > 0
+    assert changed.mean() > 0.01
+    assert not changed[:20, :20].any()
 
 
 def test_a_building_under_the_cover_is_not_charged_for(coc_village_dir: Path) -> None:

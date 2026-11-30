@@ -49,13 +49,15 @@ data/coc/
 ├── screens/                        real screens, unlabelled
 │   ├── scout/day/                  real screens of other players' home villages
 │   └── backgrounds/                empty-village screens
+├── synthetic/                      synthetic screens drawn by this repository, regenerable
+│   └── <name>/                     one synthetic screen set
 └── exams/                          real screens with labels, irreplaceable
     ├── battle_cards/               real battle cards with their labels
     ├── menus/                      labelled screens for testing the detector
     └── villages/                   labelled village screens for testing the building classes
 ```
 
-Three groups, by where the data comes from. `art/` is cut from the game's own files and can be regenerated. `screens/` holds real screens nobody labelled. `exams/` holds real screens with labels, made by hand or by an agent: it cannot be regenerated, so back it up.
+Four groups, by where the data comes from. `art/` is cut from the game's own files and can be regenerated. `screens/` holds real screens nobody labelled. `exams/` holds real screens with labels, made by hand or by an agent: it cannot be regenerated, so back it up. `synthetic/` holds screen sets this repository drew from `art/` and `screens/`; each records how to draw it again.
 
 `paths.coc_data_dir` relocates the whole folder. Set it once per machine in `configs/local/default.yaml` (ignored by git), or pass it for one run:
 
@@ -126,6 +128,27 @@ The same layout as `exams/menus/`, for real home village battle or scout screens
 
 Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on; the village detector lays its floor (between the editor's buttons and above its tray) under some synthetic villages and reads no other file here.
 
+### `synthetic/<name>/`
+
+```text
+synthetic/<name>/
+├── set.json      how the set was drawn
+├── labels.json   every screen's boxes, in the format of exams/*/labels.json
+├── hud.png       the HUD laid over its day battle screens
+└── frames/       <index>.jpg, 1024 x 576
+```
+
+A set of synthetic screens written once by `synthesize`, of the kinds and in the proportions the [village detector](#village-detector)'s training draws on the fly: day battle screens over a village with its buildings boxed and the card row, menu screens and builder base screens, buildings at every level. The screens are clean, at the network's input size, JPEG at `quality` (92 by default): the blur, noise and compression training adds are not in them.
+
+`labels.json` lists `screens` as `exams/*/labels.json` does: `file` under `frames/`, `screen` (`battle` or `menu`), `world` and `boxes`, plus each screen's `index`. A box has its `box` in the frame's pixels, `unit` (a unit's English name or a building's `class_id`, null for a building too hidden to charge a detector for), `key` (the class's key in the label map, null likewise) and `style` (`battle` or `tile` for a unit picture, the footprint for a building, `building` for a null box).
+
+`set.json` holds the `seed`, `count`, `image_size`, `quality`, the data settings the set was drawn with (paths relative to `data/coc/`), the frames the HUD was cut from, the classes' keys in order and the commit. Screen `i` is drawn from the seed and `i` alone and the HUD is cut once into `hud.png`, so a stopped run resumes where it stopped, a larger `count` adds screens, and the same commit and settings draw the same set; a run with other settings into the same folder is refused.
+
+```bash
+uv run --no-sync synthesize name=village-a count=2000             # 6 worker processes below normal priority
+uv run --no-sync synthesize name=village-a count=20000 workers=12  # adds the screens it lacks
+```
+
 ### Where it comes from
 
 | Folder                                                   | Producer                                                            | Needs                                                                                                                                                                   |
@@ -135,6 +158,7 @@ Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. `e
 | `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
 | `exams/battle_cards/`, `exams/menus/`, `exams/villages/` | labelled by hand or by an agent                                     | cannot be regenerated                                                                                                                                                   |
 | `screens/backgrounds/`                                   | screenshots of an empty village, kept by hand                       | cannot be regenerated                                                                                                                                                   |
+| `synthetic/<name>/`                                      | `uv run --no-sync synthesize name=<name> count=<n>`                 | `art/` and `screens/`; drawn again from its `set.json`                                                                                                                  |
 
 `icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and `exams/` keep working. `exams/` cannot be regenerated, so back it up, and `screens/backgrounds/` too, which is kept by hand; `art/` can be regenerated.
 
@@ -243,8 +267,8 @@ The same network also finds the home village's buildings, each with its level: o
 
 No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `art/buildings/`:
 
-- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `screens/backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. 40 to 120 buildings of random classes and variants (turret directions, fills, alternate modes) on legal, non-overlapping footprints inside the 44-tile square, spread out or packed toward the middle, some on a darker footprint patch; wall runs and rings with their links, obstacles mostly in the outer strip and decorations, all unboxed. No traps: an opponent's are hidden.
-- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from the real day screens in `screens/scout/day/` and `exams/battle_cards/frames/` (whatever stays the same across them; the building exams' screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, `screens/scout/day/` is free for testing.
+- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `screens/backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. A base has a level, and holds about as many of each building type as real bases do (one Town Hall, up to six Gold Mines, rarely a Hidden Tesla, since a scouted village hides them), each at its type's class nearest that level, some bases at any level; its walls follow the level too. Three bases in four are packed the way players build them: a square sized to hold their buildings as densely as real bases do, walls around and across it, the buildings inside, gravestones between them, and what finds no room outside the walls. The rest spread their buildings over the 44-tile square or toward its middle, with wall runs and rings. Variants are random (turret directions, fills, alternate modes), some buildings stand on a darker footprint patch, obstacles lie mostly in the outer strip and decorations anywhere, none of them boxed. No traps: an opponent's are hidden. The ground within one tile of a building, where a battle forbids deploying, is darkened, often as a checkerboard of its tiles, inside a thin red line, and a Clan Castle mostly carries a clan badge with a level and the clan's name in large outlined letters.
+- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from at most 48 of the real day screens in `screens/scout/day/` and `exams/battle_cards/frames/` (whatever stays the same across them; the building exams' screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, `screens/scout/day/` is free for testing.
 
 It is tested on the unit exams as before, each screen charged only for unit pictures, and on `exams/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
