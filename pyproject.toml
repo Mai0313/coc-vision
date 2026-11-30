@@ -92,6 +92,7 @@ train = "coc_vision.train:main"
 evaluate = "coc_vision.eval:main"
 predict = "coc_vision.predict:main"
 export = "coc_vision.export:main"
+synthesize = "coc_vision.synthesize:main"
 
 [project.optional-dependencies]
 cpu = [

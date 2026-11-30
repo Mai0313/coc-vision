@@ -502,14 +502,16 @@ class ScreenRenderer:
                 break
         return screen, boxes, labels
 
-    def render(self, rng: np.random.Generator) -> tuple[Image.Image, np.ndarray, np.ndarray, str]:
+    def render(
+        self, rng: np.random.Generator
+    ) -> tuple[Image.Image, np.ndarray, np.ndarray, str, str]:
         """Draw one screen.
 
         Args:
             rng: Source of randomness.
 
         Returns:
-            The RGB screen, the unit pictures' boxes as `(n, 4)` `x1, y1, x2, y2` screen pixels, their unit indices, and the village (`day` or `night`).
+            The RGB screen, the unit pictures' boxes as `(n, 4)` `x1, y1, x2, y2` screen pixels, their unit indices, the village (`day` or `night`), and the kind of screen (`battle` or `menu`).
         """
         world = "night" if _chance(rng, self.p_night) and self.units["night"] else "day"
         menu = _chance(rng, self.config.p_menu)
@@ -532,4 +534,5 @@ class ScreenRenderer:
             np.concatenate([found[0], np.asarray(boxes, np.float32).reshape(-1, 4)]),
             np.concatenate([found[1], np.asarray(labels, np.int64)]),
             world,
+            "menu" if menu else "battle",
         )
