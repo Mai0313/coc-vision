@@ -4,7 +4,7 @@ CoC Vision trains Clash of Clans vision models (a battle-card classifier and a d
 
 ## Game data stays out of git
 
-The unit icons, real battle cards and battle frames are the game's own art and screens. They live in `data/coc/` (git-ignored), the path Hydra's `paths.coc_data_dir` points at, which `configs/local/` can override per machine. Never commit them, any picture rendered from them (synthetic samples, review sheets), trained checkpoints or exported ONNX models. Tests build their own fake icons and cards in a temporary directory and never read the real data folder.
+The unit icons, real battle cards and battle frames are the game's own art and screens. They live in `data/coc/` (git-ignored), the path Hydra's `paths.coc_data_dir` points at, which `configs/local/` can override per machine. Never commit them, any picture rendered from them (synthetic samples, review sheets), trained checkpoints or exported ONNX models. This repository reads nothing outside `data/coc/`: no path into the game tool's checkout or settings, only the folders and manifests the README's Data Format section describes. Tests build their own fake icons and cards in a temporary directory and never read the real data folder.
 
 ## Deliberate template settings
 

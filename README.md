@@ -37,33 +37,117 @@ PyTorch wheels are selected via mutually exclusive extras (`cu132` and `cpu`). C
 > [!WARNING]
 > Always pass `--no-sync` (or `--extra cu132` / `--extra cpu`) to `uv run`, or activate `.venv` first. Running plain `uv run` without an extra re-syncs `.venv` against PyPI defaults and removes the selected PyTorch wheel variant.
 
-## Battle-Card Classifier
+## Data Format
 
-The model tells which unit a battle card shows, for both villages: one class per unit (144 for game version 19.32.4), a hero and its ability icon counting as one. It trains only on synthetic cards drawn from the unit icons and is tested on hand-labelled cards cut from real battle screens. That data is the game's own art, so it stays on your machine and never enters this repository; neither do checkpoints, exported models or the review sheets drawn from them.
-
-### The data
-
-Training and evaluation read `data/coc/` (ignored by git):
+Everything the models train and test on lives in one folder, `data/coc/`, and this repository reads nothing outside it. The folder (below) and the exported model, an ONNX file plus its label map, are the whole interface to the game tool: a producer fills the folders, and the trained model goes back as ONNX. [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) is one producer of this format; anything that writes the same folders and manifests works. The data is the game's own art and screens, so nothing under `data/` is ever committed.
 
 ```text
 data/coc/
-├── icons/19.32.4/   one transparent PNG per unit icon, rendered from the game's files, and manifest.json listing each icon's file, village (world), kind, names and data id
-├── cardrec/
-│   ├── cards.json   each real card: the battle screen it was cut from, its box and its village
-│   ├── truth.json   card id to the unit's English name, checked by hand
-│   ├── cards/       the real card crops (112 x 153, cut from 1600 x 900 battle screens)
-│   └── frames/      those battle screens; their battlefield fills the background around synthetic cards
-├── scout/day/       other battle screens, kept apart from frames/; the detector's synthetic screens borrow their battlefield
-└── icon_exams/      labelled screens of other kinds, for testing the detector (see below)
+├── icons/<game version>/      card pictures, one transparent PNG per unit
+├── buildings/<game version>/  village-map pictures of every building, wall, trap, obstacle and decoration
+├── cardrec/                   real battle cards with their labels
+├── scout/day/                 real screens of other players' home villages
+├── icon_exams/                labelled screens for testing the detector
+└── backgrounds/               empty-village screens
 ```
 
-Training needs only `icons/`; without `cardrec/` the model is tested on synthetic cards, and without `frames/` synthetic backgrounds are noise. To keep the data elsewhere, set the path once per machine in `configs/local/default.yaml` (ignored by git), or pass `paths.coc_data_dir=...` for one run:
+`paths.coc_data_dir` relocates the whole folder. Set it once per machine in `configs/local/default.yaml` (ignored by git), or pass it for one run:
 
 ```yaml
 # @package _global_
 paths:
   coc_data_dir: D:/coc-data
 ```
+
+Picture paths in every manifest are relative to the folder holding that manifest. `world` is `day` (home village) or `night` (builder base). The data configs point `icons_dir` at the version folder (`icons/19.32.4`); after a game update, regenerate the folder and change that version.
+
+### `icons/<game version>/`
+
+```text
+icons/19.32.4/
+├── manifest.json
+├── overview.png      every icon on one sheet
+├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
+└── night/{troops,heroes}/<Name>.png
+```
+
+`manifest.json` holds `game_version` and `icons`, one entry per picture (152 for 19.32.4): `file`, `world`, `kind` (`troops`, `super_troops`, `spells`, `siege_machines`, `heroes` or `event`), `ability` (true for a hero's ability icon, which shares its hero's class), `name`, `en` and `zh` (names from the game's tables), `data_id` and `export` (the game's own name for the picture). The classes are the units, a hero and its ability icon counting as one: 144 of them.
+
+### `buildings/<game version>/`
+
+```text
+buildings/19.32.4/
+├── manifest.json
+├── overview.png      one picture of each class
+└── day|night/<kind>/<Name>/<class_id>__<variant>.png
+```
+
+Transparent PNGs of every building as the village map draws it, at the game's own scale (4,897 for 19.32.4). `manifest.json` holds `game_version`, `tile_units` (how many picture pixels one map tile spans: 56) and `images`, one entry per picture: `file`, `world`, `kind` (`building`, `wall`, `trap`, `obstacle`, `decoration` or `ground`, the last being the village's grass and floor, a background), `name`, `en`, `zh` (null where the game names nothing), `data_id` (null likewise), `class_id`, `levels` (first and last level that look alike), `variant`, `footprint` (`[width, height]` in tiles, null for `decoration` and `ground`), `anchor` (`[x, y]`, the pixel in the picture where its footprint's back corner sits; see [Village Map Geometry](#village-map-geometry)) and `export`.
+
+`variant` is `base` for the plain picture. A defence that aims has `turret00` to `turret15` (16 directions) and, with a second mode, `alt_base` and `alt_turret00` to `alt_turret15`; a mine or storage has `empty`, `half` and `full`; wall pieces are `post`, `link1` to `link3` and `corner*`. No training code reads this folder yet; it is for synthetic village screens.
+
+### `cardrec/`
+
+```text
+cardrec/
+├── cards.json   [{card, frame, box, world, centre, ...}]
+├── truth.json   {card id: the unit's English name}
+├── cards/       <card id>.png, the card crops (112 x 153)
+└── frames/      <frame>.png, the 1600 x 900 battle screens the cards were cut from
+```
+
+`box` is `[x1, y1, x2, y2]` in the battle screen's pixels and `centre` the card's centre x. The frames also serve as battlefield behind synthetic cards, and are the detector's must-pass test. An optional `frames/worlds.tsv` names a screen's village (the file name without its extension, a tab, `day` or `night`); screens it leaves out count as `day`.
+
+### `scout/day/`
+
+Unlabelled 1600 x 900 PNG screens of opponents' home villages, one file each. The detector's synthetic screens borrow their battlefield.
+
+### `icon_exams/`
+
+```text
+icon_exams/
+├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
+└── frames/       the screens
+```
+
+`screen` is the kind of screen (`army`, `donate` and so on), `box` is `[x1, y1, x2, y2]` in pixels, `unit` the English unit name or null for a box nobody is charged for, and `style` how the picture is drawn.
+
+### `backgrounds/`
+
+Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. They are the backdrop for synthetic village screens. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on.
+
+### Where it comes from
+
+| Folder                    | Producer                                                    | Needs                                                                                                                                                                   |
+| ------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `icons/`                  | `ai_coc dataset icons --dir data/coc/icons`                 | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing              |
+| `buildings/`              | `ai_coc dataset buildings --dir data/coc/buildings`         | the same; a few minutes                                                                                                                                                 |
+| `scout/day/`              | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
+| `cardrec/`, `icon_exams/` | labelled by hand or by an agent                             | cannot be regenerated                                                                                                                                                   |
+| `backgrounds/`            | screenshots of an empty village, kept by hand               | cannot be regenerated                                                                                                                                                   |
+
+`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and the labelled folders keep working. `cardrec/`, `icon_exams/` and `backgrounds/` cannot be regenerated, so back them up.
+
+## Village Map Geometry
+
+Facts for drawing buildings onto village screens, with where each was measured. Frames are 1600 x 900.
+
+- **Tile lattice.** The map's two directions run at slope 0.75 (`y = ±0.75x`), so a tile is a diamond twice as wide as it is tall. Measured by fitting the tile lines on the empty layout-editor frame, where a slope sweep from 0.70 to 0.80 peaked at 0.75, and again on real battle frames, where a scan on the red deploy line did not move off 0.75.
+- **Tile size.** One tile is 26.0 px across on the layout-editor frame, which was confirmed exactly right by eye with the fitted lines drawn on it. On real battle frames it is 25.5 to 27.9 px across: the zoom differs from battle to battle, so the lattice has to be fitted per frame, with no fixed period or origin. A tile is 0.75 of its width tall.
+- **Map size.** The map is 50 x 50 tiles. The buildable square is the 44 tiles between lines 3 and 47, measured on real battle frames: on the default scenery the smooth checkered lawn starts exactly on line 3 and ends on line 47, with rough grass in the 3-tile strip outside, and the checkered sceneries show the same 44 tiles.
+- **Red deploy line.** The red line runs on tile edges and never further out than lines 2 and 48: a building keeps one tile of no-deploy margin, so a village built to the edge of the 44-tile square puts its outer red runs on lines 2 and 48. Measured on 90 real battle frames: the red stroke's straight pixels lie within 1.5 px of a fitted line (median 91 %).
+- **Anchor.** A building picture's `anchor` is the footprint's back (top) corner, x-centred. Evidence: base pads sit 1, 1.5 and 2 tiles below the anchor for 2 x 2, 3 x 3 and 4 x 4 footprints, and the 4 x 4 Town Hall picture's bottom meets its footprint's front corner on a real scout frame.
+- **Draw scale.** `px per tile ÷ tile_units`, with `tile_units` from the buildings manifest (56). At 26.0 px per tile that is about 0.46; sprites fitted on a real scout frame came out at 0.465.
+- **Where a building sits.** Footprints are 1 x 1 (walls, small traps), 2 x 2, 3 x 3 or 4 x 4 tiles. Draw back to front by the footprint's front corner, inside the 44-tile square.
+- **Not measured.** The builder base's camera and map size, and whether a few sprites (Siege Workshop level 1, Bomb Tower level 13) sit off their footprint's centre by up to half a tile in the game too.
+
+## Battle-Card Classifier
+
+The model tells which unit a battle card shows, for both villages: one class per unit (144 for game version 19.32.4), a hero and its ability icon counting as one. It trains only on synthetic cards drawn from the unit icons and is tested on hand-labelled cards cut from real battle screens. That data is the game's own art, so it stays on your machine and never enters this repository; neither do checkpoints, exported models or the review sheets drawn from them.
+
+### The data
+
+Training reads `icons/` (the synthetic cards) and `cardrec/` (the real cards: the test set, and the battlefield behind the synthetic ones); see [Data Format](#data-format). Training needs only `icons/`; without `cardrec/` the model is tested on synthetic cards, and without `cardrec/frames/` synthetic backgrounds are noise.
 
 ### Train
 

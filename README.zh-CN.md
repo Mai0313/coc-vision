@@ -37,33 +37,117 @@ PyTorch wheel 通过互斥的 extra（`cu132` 与 `cpu`）选择，请按您的�
 > [!WARNING]
 > 使用 `uv run` 时务必加上 `--no-sync`（或 `--extra cu132` / `--extra cpu`），或先激活 `.venv`。直接运行不带 extra 的 `uv run` 会重新将 `.venv` 同步回 PyPI 默认包，覆盖已安装的 PyTorch 版本。
 
-## 战斗卡片分类器
+## 数据格式
 
-模型识别一张战斗卡片是哪个单位，覆盖两座村庄：每个单位一类（游戏版本 19.32.4 共 144 类），英雄与其技能图标算同一类。训练只用由单位图标画出的合成卡片，测试则用从真实战斗画面切下、人工标注的卡片。这些数据是游戏本身的美术，只留在自己的机器上，绝不进入此仓库；checkpoint、导出的模型与由它们画出的检视图也一样。
-
-### 数据
-
-训练与评估读取 `data/coc/`（git 会忽略）：
+模型训练与测试用的一切都放在同一个文件夹 `data/coc/`，这个仓库不读它以外的任何路径。这个文件夹（见下）加上导出的模型（ONNX 文件与其标签文件）就是与游戏工具之间的全部接口：生成端把文件夹填好，训练好的模型再以 ONNX 交回去。[Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 是这个格式的一个生成端；任何能写出相同文件夹与 manifest 的工具都可以。这些数据是游戏本身的美术与画面，所以 `data/` 底下的东西绝不提交。
 
 ```text
 data/coc/
-├── icons/19.32.4/   每个单位图标一张透明 PNG，由游戏文件绘出，以及列出每张图标的文件、村庄（world）、种类、名称与数据 id 的 manifest.json
-├── cardrec/
-│   ├── cards.json   每张真实卡片：切自哪张战斗画面、位置框与村庄
-│   ├── truth.json   卡片 id 对应单位英文名称，经人工确认
-│   ├── cards/       真实卡片切图（112 x 153，切自 1600 x 900 的战斗画面）
-│   └── frames/      那些战斗画面；其战场区域用来填合成卡片周围的背景
-├── scout/day/       其他战斗画面，与 frames/ 分开；检测器的合成画面借用其战场区域
-└── icon_exams/      其他种类的标注画面，用来测试检测器（见下方）
+├── icons/<游戏版本>/      卡片图，每个单位一张透明 PNG
+├── buildings/<游戏版本>/  每栋建筑、城墙、陷阱、障碍物与装饰在村庄地图上的图
+├── cardrec/               真实战斗卡片与其标注
+├── scout/day/             其他玩家主村庄的真实画面
+├── icon_exams/            测试检测器用的标注画面
+└── backgrounds/           空村庄画面
 ```
 
-训练只需要 `icons/`；没有 `cardrec/` 时改用合成卡片测试，没有 `frames/` 时合成背景改为噪声。数据要放在别处时，每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次路径，或单次运行传 `paths.coc_data_dir=...`：
+`paths.coc_data_dir` 可以整个搬走。每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次，或单次运行传入：
 
 ```yaml
 # @package _global_
 paths:
   coc_data_dir: D:/coc-data
 ```
+
+每个 manifest 里的图片路径都相对于该 manifest 所在的文件夹。`world` 是 `day`（主村庄）或 `night`（建筑大师基地）。数据配置文件把 `icons_dir` 指向版本文件夹（`icons/19.32.4`）；游戏更新后重新生成文件夹，并改掉该版本。
+
+### `icons/<游戏版本>/`
+
+```text
+icons/19.32.4/
+├── manifest.json
+├── overview.png      所有图标放在同一张总览图
+├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
+└── night/{troops,heroes}/<Name>.png
+```
+
+`manifest.json` 含 `game_version` 与 `icons`，每张图一条（19.32.4 共 152 条）：`file`、`world`、`kind`（`troops`、`super_troops`、`spells`、`siege_machines`、`heroes` 或 `event`）、`ability`（英雄技能图标为 true，与其英雄同一类）、`name`、`en` 与 `zh`（取自游戏数据表的名称）、`data_id` 与 `export`（游戏自己对这张图的名称）。类别就是单位，英雄与其技能图标算同一类，共 144 类。
+
+### `buildings/<游戏版本>/`
+
+```text
+buildings/19.32.4/
+├── manifest.json
+├── overview.png      每个类别各一张
+└── day|night/<kind>/<Name>/<class_id>__<variant>.png
+```
+
+每栋建筑在村庄地图上的样子，透明 PNG，以游戏自己的比例绘出（19.32.4 共 4,897 张）。`manifest.json` 含 `game_version`、`tile_units`（地图一格涵盖多少个图片像素：56）与 `images`，每张图一条：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最后一种是村庄的草地与地面，属于背景）、`name`、`en`、`zh`（游戏没有命名时为 null）、`data_id`（同样可能为 null）、`class_id`、`levels`（外观相同的第一级与最后一级）、`variant`、`footprint`（`[宽, 高]`，单位是格，`decoration` 与 `ground` 为 null）、`anchor`（`[x, y]`，图片中其占地后角所在的像素，见[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)）与 `export`。
+
+`variant` 为 `base` 表示普通图。会瞄准的防御建筑有 `turret00` 到 `turret15`（16 个方向），有第二种模式的另有 `alt_base` 与 `alt_turret00` 到 `alt_turret15`；矿与仓库有 `empty`、`half`、`full`；城墙零件是 `post`、`link1` 到 `link3` 与 `corner*`。目前没有训练代码读这个文件夹，它是为合成村庄画面准备的。
+
+### `cardrec/`
+
+```text
+cardrec/
+├── cards.json   [{card, frame, box, world, centre, ...}]
+├── truth.json   {卡片 id: 单位英文名称}
+├── cards/       <卡片 id>.png，卡片切图（112 x 153）
+└── frames/      <frame>.png，卡片所切自的 1600 x 900 战斗画面
+```
+
+`box` 是战斗画面像素中的 `[x1, y1, x2, y2]`，`centre` 是卡片的中心 x。这些画面也当作合成卡片后面的战场背景，同时是检测器必须通过的测试。`frames/worlds.tsv` 是可选的，用来指定画面属于哪座村庄（不含扩展名的文件名、一个 tab、`day` 或 `night`）；没列出的画面视为 `day`。
+
+### `scout/day/`
+
+未标注的 1600 x 900 PNG，每个文件是一个对手的主村庄画面。检测器的合成画面借用其战场区域。
+
+### `icon_exams/`
+
+```text
+icon_exams/
+├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
+└── frames/       这些画面
+```
+
+`screen` 是画面种类（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是单位英文名称，不计入成绩的框为 null，`style` 是图片的画法。
+
+### `backgrounds/`
+
+空的主村庄整张 1600 x 900 PNG 画面：没有建筑，没有军队。它们是合成村庄画面的底图。`empty-base-edit-as-left.png` 是画着格线的布局编辑画面，下方的 26.0 px 格宽就是在这张上量的。
+
+### 数据从哪来
+
+| 文件夹                    | 生成方式                                                    | 需要                                                                                                                  |
+| ------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `icons/`                  | `ai_coc dataset icons --dir data/coc/icons`                 | Windows、已打开并装好游戏的 MuMu Player 12 或 LDPlayer 14（它从模拟器上读游戏自己的文件）；不碰画面，不花资源         |
+| `buildings/`              | `ai_coc dataset buildings --dir data/coc/buildings`         | 同上；需要几分钟                                                                                                      |
+| `scout/day/`              | `ai_coc dataset scout --dir data/coc/scout/day --count 100` | 同上，游戏须为 1600x900，而且它会操作游戏：一个对手接一个对手搜索，每次搜索都花金币（`--keep-gold` 设置停下来的底线） |
+| `cardrec/`、`icon_exams/` | 人工或 agent 标注                                           | 无法重新生成                                                                                                          |
+| `backgrounds/`            | 空村庄的截图，手动保存                                      | 无法重新生成                                                                                                          |
+
+`icons` 与 `buildings` 会在 `--dir` 里建一个以游戏版本命名的文件夹，同一版本再跑一次会整个换掉。游戏更新后两个都重跑一次；`scout` 与标注文件夹不受影响。`cardrec/`、`icon_exams/` 与 `backgrounds/` 无法重新生成，请自行备份。
+
+## 村庄地图几何
+
+把建筑画到村庄画面上要用的数据，每一项都注明在哪里量的。画面都是 1600 x 900。
+
+- **格线。** 地图的两个方向斜率为 0.75（`y = ±0.75x`），所以一格是宽度两倍于高度的菱形。量法：在空的布局编辑画面上拟合格线，斜率从 0.70 扫到 0.80 在 0.75 达到峰值；再到真实战斗画面上，沿红色部署线扫描，同样没有偏离 0.75。
+- **格子大小。** 在布局编辑画面上一格宽 26.0 px，把拟合出的线画上去之后经目视确认完全吻合。在真实战斗画面上一格宽 25.5 到 27.9 px：每场战斗的缩放不同，所以格线必须逐张画面拟合，没有固定的周期或原点。一格的高是宽的 0.75 倍。
+- **地图大小。** 地图是 50 x 50 格。可建造的方形是第 3 线到第 47 线之间的 44 格，在真实战斗画面上量得：默认场景中平滑的棋盘格草地刚好从第 3 线开始、到第 47 线结束，外侧 3 格宽的带状区是粗糙的草，棋盘格类场景显示的也是同样的 44 格。
+- **红色部署线。** 红线沿着格子边缘走，绝不超出第 2 线与第 48 线之外：建筑保留一格不可部署的边距，所以盖到 44 格方形边缘的村庄，其最外侧的红线落在第 2 线与第 48 线上。在 90 张真实战斗画面上量得：红色笔画的直线像素落在拟合线 1.5 px 以内（中位数 91%）。
+- **锚点。** 建筑图的 `anchor` 是其占地的后（上）角，水平居中。证据：2 x 2、3 x 3、4 x 4 占地的底座图案中心分别位于锚点下方 1、1.5、2 格，而在真实侦察画面上，4 x 4 大本营图片的底部刚好对上其占地的前角。
+- **绘制比例。** `每格像素 ÷ tile_units`，`tile_units` 取自 buildings 的 manifest（56）。每格 26.0 px 时约为 0.46；在真实侦察画面上拟合出的精灵比例是 0.465。
+- **建筑摆放。** 占地有 1 x 1（城墙、小陷阱）、2 x 2、3 x 3 与 4 x 4 格。依占地前角由后往前绘制，并放在 44 格方形之内。
+- **尚未测量。** 建筑大师基地的镜头与地图大小，以及少数精灵（攻城工坊 1 级、炸弹塔 13 级）在游戏里是否同样偏离其占地中心至多半格。
+
+## 战斗卡片分类器
+
+模型识别一张战斗卡片是哪个单位，覆盖两座村庄：每个单位一类（游戏版本 19.32.4 共 144 类），英雄与其技能图标算同一类。训练只用由单位图标画出的合成卡片，测试则用从真实战斗画面切下、人工标注的卡片。这些数据是游戏本身的美术，只留在自己的机器上，绝不进入此仓库；checkpoint、导出的模型与由它们画出的检视图也一样。
+
+### 数据
+
+训练读取 `icons/`（合成卡片）与 `cardrec/`（真实卡片：测试集，以及合成卡片后面的战场背景），见[数据格式](#%E6%95%B0%E6%8D%AE%E6%A0%BC%E5%BC%8F)。训练只需要 `icons/`；没有 `cardrec/` 时改用合成卡片测试，没有 `cardrec/frames/` 时合成背景改为噪声。
 
 ### 训练
 
