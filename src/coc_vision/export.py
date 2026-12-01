@@ -15,7 +15,7 @@ from coc_vision.utils import RankedLogger, extras, task_wrapper, setup_project_r
 
 if TYPE_CHECKING:
     from types import ModuleType
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from lightning import LightningModule, LightningDataModule
     from omegaconf import DictConfig
@@ -46,6 +46,61 @@ def _import_onnx() -> ModuleType:
     if importlib.util.find_spec("onnxscript") is None:
         raise ImportError(_ONNX_EXTRA_MSG)
     return onnx
+
+
+def _is_detections(outputs: Sequence[torch.Tensor]) -> bool:
+    """Return whether `outputs` has the `(boxes, scores, class_logits)` shape of `DetectNet`."""
+    return (
+        len(outputs) == 3
+        and outputs[0].ndim == 3
+        and outputs[0].shape[-1] == 4
+        and outputs[1].ndim == 2
+        and outputs[2].ndim == 3
+        and outputs[0].shape[:2] == outputs[1].shape == outputs[2].shape[:2]
+    )
+
+
+def _align_detections(
+    torch_outputs: list[torch.Tensor], ort_outputs: list[torch.Tensor], atol: float
+) -> list[torch.Tensor]:
+    """Reorder ONNX Runtime's detection rows within tied-score groups to match PyTorch.
+
+    When two detections share the same or nearly the same score, PyTorch `topk` and ONNX Runtime `TopK` can return them in opposite order. Only mismatched rows on samples whose score vector already agrees within `atol` are matched one-to-one, so unsorted scores, dropped rows or genuine numerical drift still fail verification.
+    """
+    if not (
+        _is_detections(torch_outputs)
+        and _is_detections(ort_outputs)
+        and all(t.shape == o.shape for t, o in zip(torch_outputs, ort_outputs, strict=True))
+    ):
+        return ort_outputs
+    tb, ts, tc = torch_outputs
+    if not tb.shape[1] or not tc.shape[2]:
+        return ort_outputs
+    ob, os_, oc = (t.clone() for t in ort_outputs)
+    for i in range(tb.shape[0]):
+        if float((ts[i] - os_[i]).abs().max().item()) > atol:
+            continue
+        row_diff = torch.maximum(
+            (tb[i] - ob[i]).abs().amax(dim=-1),
+            torch.maximum((ts[i] - os_[i]).abs(), (tc[i] - oc[i]).abs().amax(dim=-1)),
+        )
+        mismatched = torch.nonzero(row_diff > atol, as_tuple=False).flatten().tolist()
+        if len(mismatched) < 2:
+            continue
+        unused = list(mismatched)
+        perm = list(range(tb.shape[1]))
+        for r in mismatched:
+            cand = torch.tensor(unused, dtype=torch.long)
+            d = torch.maximum(
+                (tb[i, r] - ob[i, cand]).abs().amax(dim=-1),
+                torch.maximum(
+                    (ts[i, r] - os_[i, cand]).abs(), (tc[i, r] - oc[i, cand]).abs().amax(dim=-1)
+                ),
+            )
+            perm[r] = unused.pop(int(d.argmin().item()))
+        idx = torch.tensor(perm, dtype=torch.long)
+        ob[i], os_[i], oc[i] = ob[i, idx], os_[i, idx], oc[i, idx]
+    return [ob, os_, oc]
 
 
 def _verify_onnx_model(
@@ -86,12 +141,14 @@ def _verify_onnx_model(
         if isinstance(torch_outputs, torch.Tensor):
             torch_outputs = (torch_outputs,)
         ort_outputs = session.run(None, {input_name: test_input.detach().cpu().numpy()})
-        for torch_raw, ort_array in zip(torch_outputs, ort_outputs, strict=True):
-            torch_output = torch_raw.detach().cpu()
-            ort_output = torch.from_numpy(ort_array)
+        torch_tensors = [t.detach().cpu() for t in torch_outputs]
+        ort_tensors = [torch.from_numpy(a) for a in ort_outputs]
+        for torch_output, ort_output in zip(torch_tensors, ort_tensors, strict=True):
             if not (torch.isfinite(torch_output).all() and torch.isfinite(ort_output).all()):
                 msg = "ONNX numerical verification failed: non-finite values detected in outputs."
                 raise ValueError(msg)
+        ort_tensors = _align_detections(torch_tensors, ort_tensors, atol)
+        for torch_output, ort_output in zip(torch_tensors, ort_tensors, strict=True):
             diff = float((torch_output - ort_output).abs().max().item())
             if not math.isfinite(diff) or diff > atol:
                 msg = (
@@ -100,9 +157,9 @@ def _verify_onnx_model(
                 )
                 raise ValueError(msg)
             max_abs_diff = max(max_abs_diff, diff)
-        first, ort_first = torch_outputs[0].detach().cpu(), torch.from_numpy(ort_outputs[0])
+        first, ort_first = torch_tensors[0], ort_tensors[0]
         samples += int(first.shape[0]) if first.ndim else 1
-        if len(torch_outputs) == 1 and first.ndim == 2:
+        if len(torch_tensors) == 1 and first.ndim == 2:
             agree += int((first.argmax(dim=1) == ort_first.argmax(dim=1)).sum())
 
     result = {"max_abs_diff": max_abs_diff, "samples": float(samples)}
