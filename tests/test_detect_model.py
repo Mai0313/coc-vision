@@ -2,9 +2,10 @@ from typing import Any
 
 import torch
 import pytest
+from timm.utils import reparameterize_model
 
 from coc_vision.models.detect_module import DetectLitModule
-from coc_vision.models.components.detect_net import DetectNet
+from coc_vision.models.components.detect_net import DetectNet, RepDWConv
 
 _LABELS = {
     "classes": [
@@ -198,3 +199,82 @@ def test_building_types_count_a_wrong_level_as_the_right_building() -> None:
     assert types is not None
     assert (types["right"], types["wrong"]) == (1, 0)
     assert module._name(2) == "Cannon 2-3"
+
+
+def test_forward_matches_decode_on_maps() -> None:
+    """Sparse top-k classification inside `forward` produces the exact same detections as `decode(maps(x))`."""
+    net = _net(max_detections=7, min_score=0.0)
+    x = torch.rand(2, 3, 64, 96)
+    with torch.no_grad():
+        fwd = net(x)
+        dec = net.decode(net.maps(x), 64, 96)
+    for a, b in zip(fwd, dec, strict=True):
+        assert torch.allclose(a, b, atol=1e-5)
+
+
+def test_legacy_coupled_head_and_custom_variants_build_cleanly() -> None:
+    """`decoupled=False` retains legacy keys; `detail_fusion` and `reparam_head` fuse losslessly."""
+    x = torch.rand(1, 3, 64, 96)
+    legacy = DetectNet(num_classes=3, pretrained=False, decoupled=False, max_detections=7).eval()
+    keys = set(legacy.state_dict())
+    assert any(k.startswith("fpn.") for k in keys)
+    assert any(k.startswith("tower.") for k in keys)
+    with torch.no_grad():
+        assert legacy(x)[0].shape == (1, 7, 4)
+
+    custom = DetectNet(
+        num_classes=3,
+        backbone="mobilenetv4_conv_small.e2400_r224_in1k",
+        pretrained=False,
+        decoupled=True,
+        detail_fusion=True,
+        reparam_head=True,
+        max_detections=7,
+        min_score=0.0,
+    ).eval()
+    # Exercise RepDWConv running stats minimally so fused conv scales match.
+    custom.train()
+    _ = custom.maps(torch.rand(2, 3, 64, 96))
+    custom.eval()
+    fused = reparameterize_model(custom, inplace=False).eval()
+    assert isinstance(fused, DetectNet)
+    assert any(isinstance(m, RepDWConv) and m.fused is not None for m in fused.modules())
+    with torch.no_grad():
+        custom_maps = custom.maps(x)
+        fused_maps = fused.maps(x)
+        assert all(m.abs().max() > 0 for m in custom_maps)
+        for a, b in zip(custom_maps, fused_maps, strict=True):
+            assert torch.allclose(a, b, atol=1e-5)
+        for a, b in zip(custom(x), fused(x), strict=True):
+            assert torch.allclose(a, b, atol=1e-5)
+
+
+def test_type_loss_and_sigma_floor_lower_loss_over_steps() -> None:
+    """Enabling coarse marginal type loss and wider sigma floor trains cleanly."""
+    torch.manual_seed(0)
+    net = DetectNet(num_classes=3, pretrained=False, detail_fusion=True, reparam_head=True).train()
+    module = DetectLitModule(
+        net=net,
+        optimizer=torch.optim.Adam,
+        scheduler=None,
+        num_classes=3,
+        type_loss_weight=0.35,
+        min_sigma_scale=0.75,
+        label_smoothing=0.01,
+    ).train()
+    module.set_labels(_VILLAGE_LABELS)
+    images = torch.rand(2, 3, 64, 96)
+    targets = [
+        {"boxes": torch.tensor([[0.1, 0.4, 0.4, 0.9]]), "labels": torch.tensor([1])},
+        {"boxes": torch.tensor([[0.5, 0.2, 0.9, 0.8]]), "labels": torch.tensor([2])},
+    ]
+    optimizer = torch.optim.Adam(module.parameters(), lr=1e-3)
+    losses = []
+    for _ in range(10):
+        loss = module._loss(module.net.maps(images), targets, 64, 96)
+        assert all(torch.isfinite(v) for v in loss.values())
+        optimizer.zero_grad()
+        loss["loss"].backward()
+        optimizer.step()
+        losses.append(float(loss["loss"]))
+    assert losses[-1] < losses[0]

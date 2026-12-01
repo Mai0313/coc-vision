@@ -49,6 +49,8 @@ class DetectLitModule(LightningModule):
         iou_threshold: Least overlap for a detection to find a labelled box.
         label_smoothing: Label smoothing of the class loss.
         box_weight: Weight of the box loss against the heatmap and class losses.
+        type_loss_weight: Share of the class loss given to the building-type marginal cross-entropy; `0.0` keeps flat per-class cross-entropy only.
+        min_sigma_scale: Minimum Gaussian sigma as a multiple of network stride (`8` px).
         review_limit: Most screens on the review sheet.
         compile: Whether to compile `net` with `torch.compile` during fit setup.
         init_weights: A checkpoint of this module whose weights training starts from, or `None`; nothing else of it is taken, so the schedule starts over.
@@ -64,6 +66,8 @@ class DetectLitModule(LightningModule):
         iou_threshold: float = 0.5,
         label_smoothing: float = 0.1,
         box_weight: float = 2.0,
+        type_loss_weight: float = 0.0,
+        min_sigma_scale: float = 0.5,
         review_limit: int = 30,
         compile: bool = False,  # noqa: A002
         init_weights: str | None = None,
@@ -87,6 +91,8 @@ class DetectLitModule(LightningModule):
         self.iou_threshold = iou_threshold
         self.label_smoothing = label_smoothing
         self.box_weight = box_weight
+        self.type_loss_weight = type_loss_weight
+        self.min_sigma_scale = min_sigma_scale
         self.review_limit = review_limit
         self.labels: dict[str, Any] | None = None
         self.register_buffer(
@@ -201,6 +207,28 @@ class DetectLitModule(LightningModule):
             labels = {k: v for k, v in checkpoint["labels"].items() if k != "output"}
             self.set_labels(labels)
 
+    def _cls_loss(
+        self, cls_logits_pos: torch.Tensor, cls_targets_pos: torch.Tensor, wgt: torch.Tensor
+    ) -> torch.Tensor:
+        loss_cls = (
+            F.cross_entropy(
+                cls_logits_pos,
+                cls_targets_pos,
+                reduction="none",
+                label_smoothing=self.label_smoothing,
+            )
+            * wgt
+        ).sum() / wgt.sum()
+        if self.type_loss_weight <= 0:
+            return loss_cls
+        type_index = torch.tensor(self.class_type, dtype=torch.long, device=cls_logits_pos.device)
+        same_type = type_index[cls_targets_pos].unsqueeze(1) == type_index.unsqueeze(0)
+        log_type_p = cls_logits_pos.masked_fill(~same_type, float("-inf")).logsumexp(
+            -1
+        ) - cls_logits_pos.logsumexp(-1)
+        loss_type = (-log_type_p * wgt).sum() / wgt.sum()
+        return (1.0 - self.type_loss_weight) * loss_cls + self.type_loss_weight * loss_type
+
     def _loss(
         self, maps: Maps, targets: list[dict[str, torch.Tensor]], height: int, width: int
     ) -> dict[str, torch.Tensor]:
@@ -230,8 +258,16 @@ class DetectLitModule(LightningModule):
             if not len(boxes):
                 continue
             cx, cy = (boxes[:, 0] + boxes[:, 2]) / 2, (boxes[:, 1] + boxes[:, 3]) / 2
-            sx = ((boxes[:, 2] - boxes[:, 0]) / 6).clamp(min=s / 2).view(-1, 1, 1)
-            sy = ((boxes[:, 3] - boxes[:, 1]) / 6).clamp(min=s / 2).view(-1, 1, 1)
+            sx = (
+                ((boxes[:, 2] - boxes[:, 0]) / 6)
+                .clamp(min=s * self.min_sigma_scale)
+                .view(-1, 1, 1)
+            )
+            sy = (
+                ((boxes[:, 3] - boxes[:, 1]) / 6)
+                .clamp(min=s * self.min_sigma_scale)
+                .view(-1, 1, 1)
+            )
             dx = xs.view(1, 1, -1) - cx.view(-1, 1, 1)
             dy = ys.view(1, -1, 1) - cy.view(-1, 1, 1)
             g = torch.exp(-(dx**2 / (2 * sx**2) + dy**2 / (2 * sy**2)))
@@ -263,17 +299,8 @@ class DetectLitModule(LightningModule):
             wgt = weight[region]
             loss_box = (
                 generalized_box_iou_loss(pred, box_t[region], reduction="none") * wgt
-            ).sum()
-            loss_cls = (
-                F.cross_entropy(
-                    cls.permute(0, 2, 3, 1)[region],
-                    cls_t[region],
-                    reduction="none",
-                    label_smoothing=self.label_smoothing,
-                )
-                * wgt
-            ).sum()
-            loss_box, loss_cls = loss_box / wgt.sum(), loss_cls / wgt.sum()
+            ).sum() / wgt.sum()
+            loss_cls = self._cls_loss(cls.permute(0, 2, 3, 1)[region], cls_t[region], wgt)
         else:
             loss_box = loss_cls = (box.sum() + cls.sum()) * 0
         loss = loss_heat + self.box_weight * loss_box + loss_cls
