@@ -173,15 +173,16 @@ labels/20261201_scout_pseudo-v1/
 └── val.txt       用來選 checkpoint 的畫面
 ```
 
-由 `pseudo_label` 用偵測器 checkpoint 標註的真實日間村莊畫面。每張畫面的 `file` 是相對於 `data/coc/` 的路徑（如 `raw/screens/20261130_scout_farming/<name>.png`），清單用同樣的路徑稱呼畫面，所以圖片留在 `raw/`，不會被複製。最終分數達 `keep_score`（0.7）的建築偵測成為帶 `class_id` 與 `key` 的框；其他最終分數或中心分數達 `ignore_score`（0.3）的偵測（包含單位圖片）成為 `unit` 與 `key` 為 null、`style` 為 `ignore` 的框，每個 `ignore_regions`（預設為卡片列 `[0, 728, 1600, 900]`，每張偵查畫面上都會顯示偵查者自己的軍隊）也是。每個框另帶該偵測的 `score`。依 `seed` 挑出的 `val_count`（50）張畫面進 `val.txt`，其餘進 `train.txt`。同時在 `eval/` 底下（依檔名或內容）的畫面會被拒絕，已存在的資料夾也是。
+由 `pseudo_label` 用偵測器 checkpoint 標註的真實日間村莊畫面。每張畫面的 `file` 是相對於 `data/coc/` 的路徑（如 `raw/screens/20261130_scout_farming/<name>.png`），清單用同樣的路徑稱呼畫面，所以圖片留在 `raw/`，不會被複製。最終分數達 `keep_score`（0.7）的建築偵測成為帶 `class_id` 與 `key` 的框；其他最終分數或中心分數達 `ignore_score`（0.3）的偵測（包含單位圖片）成為 `unit` 與 `key` 為 null、`style` 為 `ignore` 的框，每個 `ignore_regions`（預設為卡片列 `[0, 728, 1600, 900]`，每張偵查畫面上都會顯示偵查者自己的軍隊）也是。加上 `army=true` 則改讀畫面資料夾裡的 `armies.json` 或 `army.json`，把卡片列裡非邊緣的戰鬥卡片標上已知單位類別，不再忽略卡片列。每個框另帶該偵測的 `score`。依 `seed` 挑出的 `val_count`（50）張畫面進 `val.txt`，其餘進 `train.txt`。同時在 `eval/` 底下（依檔名或內容）的畫面會被拒絕，已存在的資料夾也是。
 
 ```bash
 uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
 ```
 
 ### 資料集版本
 
-`configs/data/dataset/<version>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<version>` 選用；`v2b.yaml` 是 village v2b 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
+`configs/data/dataset/<version>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<version>` 選用；`v2b.yaml` 是 village v2b 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張），`v3.yaml` 則改用三批 `pseudo-v2b` 偵查標註集（1,801 張訓練與 200 張驗證畫面，軍隊批附帶卡片列單位標註）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
 
 ### 資料從哪來
 
@@ -342,10 +343,11 @@ uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_
     uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **用 checkpoint 標註真實畫面**到 `labels/<YYYYMMDD>_<來源>_<標註者>/`，由 `train.txt` 與 `val.txt` 列出兩部分的畫面：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框；同時是測試畫面的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`。
+4. **用 checkpoint 標註真實畫面**到 `labels/<YYYYMMDD>_<來源>_<標註者>/`，由 `train.txt` 與 `val.txt` 列出兩部分的畫面：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框（資料夾帶有 `army.json` / `armies.json` 時可加 `army=true` 改為標註卡片列裡非邊緣的單位）；同時是測試畫面的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`。
 
     ```bash
     uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
 5. 在 `configs/data/dataset/<version>.yaml` **指定資料**（合成集、訓練清單與驗證清單），如 `v2b.yaml`，然後在上面**訓練** `village_v2a` 或 `village_v2b`。兩者都跑完 8 個 epoch，寫出 `checkpoints/epoch_<n>.ckpt`（在該版本驗證清單上 `val/right` 最好的 epoch）與 `checkpoints/last.ckpt`。驗證標註就是標註用 checkpoint 自己有把握的偵測，所以那個 checkpoint 在 `val/right` 上約為 1.0，它漏掉的建築在那裡不算分，只有測試集看得到：

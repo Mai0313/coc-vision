@@ -25,6 +25,8 @@ eval_dir: ${paths.coc_data_dir}/eval
 # a building detection at this final score or above is a label; one whose final or centre score reaches ignore_score is a box nobody is charged for
 keep_score: 0.7
 ignore_score: 0.3
+# whether to label the battle card row from `army.json` or `armies.json` in the screens' folder instead of ignoring it
+army: false
 # regions of every 1600x900 screen nobody is charged for: the card row, which shows the scout's own army on every screen
 ignore_regions:
   - [0, 728, 1600, 900]

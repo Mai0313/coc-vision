@@ -173,15 +173,16 @@ labels/20261201_scout_pseudo-v1/
 └── val.txt       the screens for choosing a checkpoint
 ```
 
-Real day village screens labelled by `pseudo_label` with a detector checkpoint. Each screen's `file` is its path relative to `data/coc/` (such as `raw/screens/20261130_scout_farming/<name>.png`), and a list names screens by the same path, so the pictures stay in `raw/` and are never copied. A building detection whose final score reaches `keep_score` (0.7) is a box with its `class_id` and `key`; any other detection whose final or centre score reaches `ignore_score` (0.3), unit pictures included, is a box with `unit` and `key` null and `style` `ignore`, as is each of `ignore_regions` (by default the card row, `[0, 728, 1600, 900]`, which shows the scout's own army on every scout screen). Each box also carries the detection's `score`. `val_count` screens (50) picked by `seed` go to `val.txt`, the rest to `train.txt`. A screen that is also under `eval/`, by file name or by content, is refused, and so is an existing folder.
+Real day village screens labelled by `pseudo_label` with a detector checkpoint. Each screen's `file` is its path relative to `data/coc/` (such as `raw/screens/20261130_scout_farming/<name>.png`), and a list names screens by the same path, so the pictures stay in `raw/` and are never copied. A building detection whose final score reaches `keep_score` (0.7) is a box with its `class_id` and `key`; any other detection whose final or centre score reaches `ignore_score` (0.3), unit pictures included, is a box with `unit` and `key` null and `style` `ignore`, as is each of `ignore_regions` (by default the card row, `[0, 728, 1600, 900]`, which shows the scout's own army on every scout screen). Passing `army=true` instead reads `armies.json` or `army.json` in the screens' folder and labels the non-edge battle cards in the card row with their known unit classes rather than ignoring the card row. Each box also carries the detection's `score`. `val_count` screens (50) picked by `seed` go to `val.txt`, the rest to `train.txt`. A screen that is also under `eval/`, by file name or by content, is refused, and so is an existing folder.
 
 ```bash
 uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
 ```
 
 ### Dataset versions
 
-`configs/data/dataset/<version>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<version>`; `v2b.yaml` is the data village v2b trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
+`configs/data/dataset/<version>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<version>`; `v2b.yaml` is the data village v2b trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), and `v3.yaml` adds the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
 
 ### Where it comes from
 
@@ -342,10 +343,11 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
     uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also test screens are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains.
+4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for (or pass `army=true` when the folder carries `army.json` / `armies.json` to label non-edge card-row units instead); screens that are also test screens are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains.
 
     ```bash
     uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
 5. **Name the data** in `configs/data/dataset/<version>.yaml` (the synthetic sets, the train lists and the val lists), as `v2b.yaml` does, and **train** `village_v2a` or `village_v2b` on it. Each runs its 8 epochs and writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on the version's val lists, and `checkpoints/last.ckpt`. The validation labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on `val/right` and buildings it missed count for nothing there; only the test set shows them:
