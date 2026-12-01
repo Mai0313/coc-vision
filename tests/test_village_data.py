@@ -17,7 +17,7 @@ from coc_vision.data.components.unit_icon_datasets import LabelledScreens, Synth
 
 
 def _buildings_dir(root: Path) -> Path:
-    return root / "art" / "buildings" / "19.32.4"
+    return root / "raw" / "art" / "buildings" / "19.32.4"
 
 
 def test_classes_are_the_home_village_buildings(coc_village_dir: Path) -> None:
@@ -136,7 +136,7 @@ def test_the_hud_is_what_every_frame_shares(tmp_path: Path) -> None:
 
 def test_day_battle_screens_box_buildings_and_cards(coc_village_dir: Path) -> None:
     """A day battle screen boxes the village's buildings and the card row's units; a menu screen boxes only units."""
-    icons_dir = coc_village_dir / "art" / "icons" / "19.32.4"
+    icons_dir = coc_village_dir / "raw" / "art" / "icons" / "19.32.4"
     units = load_units(icons_dir)
     folder = _buildings_dir(coc_village_dir)
     buildings = load_buildings(folder, first_index=len(units))
@@ -170,9 +170,9 @@ def test_day_battle_screens_box_buildings_and_cards(coc_village_dir: Path) -> No
 
 def test_building_exams_name_buildings_by_class(coc_village_dir: Path) -> None:
     """Village exam screens name each building by its class id and say they cover buildings only."""
-    units = load_units(coc_village_dir / "art" / "icons" / "19.32.4")
+    units = load_units(coc_village_dir / "raw" / "art" / "icons" / "19.32.4")
     buildings = load_buildings(_buildings_dir(coc_village_dir), first_index=len(units))
-    exams = LabelledScreens(coc_village_dir / "exams" / "villages", units, (160, 288), buildings)
+    exams = LabelledScreens(coc_village_dir / "eval" / "villages", units, (160, 288), buildings)
     _, target, world, meta = exams[0]
     hall = next(b.index for b in buildings if b.class_id == "Town_Hall_1")
     assert target["labels"].tolist() == [hall, -1]
@@ -186,15 +186,15 @@ def test_the_datamodule_adds_building_classes_and_keeps_exams_out_of_the_hud(
 ) -> None:
     """Building classes follow the units in the label map, and the HUD is never cut from a building exam's screen or a night screen."""
     data = UnitIconDataModule(
-        icons_dir=str(coc_village_dir / "art" / "icons" / "19.32.4"),
+        icons_dir=str(coc_village_dir / "raw" / "art" / "icons" / "19.32.4"),
         buildings_dir=str(_buildings_dir(coc_village_dir)),
-        building_exams_dir=str(coc_village_dir / "exams" / "villages"),
+        building_exams_dir=str(coc_village_dir / "eval" / "villages"),
         hud_dirs=[
-            str(coc_village_dir / "exams" / "battle_cards" / "frames"),
-            str(coc_village_dir / "exams" / "villages" / "frames"),
+            str(coc_village_dir / "eval" / "battle_cards" / "frames"),
+            str(coc_village_dir / "eval" / "villages" / "frames"),
         ],
     )
-    units = len(load_units(coc_village_dir / "art" / "icons" / "19.32.4"))
+    units = len(load_units(coc_village_dir / "raw" / "art" / "icons" / "19.32.4"))
     assert data.num_classes == units + 4
     classes = data.labels["classes"]
     assert [c["kind"] for c in classes[units:]] == ["building"] * 4
@@ -203,7 +203,7 @@ def test_the_datamodule_adds_building_classes_and_keeps_exams_out_of_the_hud(
 
 def test_a_building_is_hidden_by_the_hud_only_when_the_hud_is_laid(coc_village_dir: Path) -> None:
     """A HUD covering the whole screen leaves no building charged when laid, and covers nothing when left off."""
-    icons_dir = coc_village_dir / "art" / "icons" / "19.32.4"
+    icons_dir = coc_village_dir / "raw" / "art" / "icons" / "19.32.4"
     units = load_units(icons_dir)
     folder = _buildings_dir(coc_village_dir)
     buildings = load_buildings(folder, first_index=len(units))
@@ -225,3 +225,26 @@ def test_a_building_is_hidden_by_the_hud_only_when_the_hud_is_laid(coc_village_d
 
     assert charged(1.0) == 0
     assert charged(0.0) > 10
+
+
+def test_a_background_or_hud_source_inside_eval_is_refused(coc_village_dir: Path) -> None:
+    """The test set never lends its screens to the synthetic ones."""
+    eval_dir = coc_village_dir / "eval"
+    icons = str(coc_village_dir / "raw" / "art" / "icons" / "19.32.4")
+    with pytest.raises(ValueError, match="source"):
+        UnitIconDataModule(
+            icons_dir=icons,
+            eval_dir=str(eval_dir),
+            hud_dirs=[str(eval_dir / "battle_cards" / "frames")],
+        )
+    with pytest.raises(ValueError, match="source"):
+        UnitIconDataModule(
+            icons_dir=icons,
+            eval_dir=str(eval_dir),
+            backgrounds_dir=str(eval_dir / "battle_cards" / "frames"),
+        )
+    UnitIconDataModule(
+        icons_dir=icons,
+        eval_dir=str(eval_dir),
+        backgrounds_dir=str(coc_village_dir / "raw" / "screens" / "20261130_scout_farming"),
+    )

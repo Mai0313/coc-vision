@@ -39,26 +39,27 @@ PyTorch wheel 通过互斥的 extra（`cu132` 与 `cpu`）选择，请按您的�
 
 ## 数据格式
 
-模型训练与测试用的一切都放在同一个文件夹 `data/coc/`，这个仓库不读它以外的任何路径。这个文件夹（见下）加上导出的模型（ONNX 文件与其标签文件）就是与游戏工具之间的全部接口：生成端把文件夹填好，训练好的模型再以 ONNX 交回去。[Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 是这个格式的一个生成端；任何能写出相同文件夹与 manifest 的工具都可以。这些数据是游戏本身的美术与画面，所以 `data/` 底下的东西绝不提交。
+模型训练与测试用的一切都放在同一个文件夹 `data/coc/`，这个仓库不读它以外的任何路径。这个文件夹（见下）加上导出的模型（ONNX 档与其标签档）就是与游戏工具之间的全部接口：产生端把文件夹填好，训练好的模型再以 ONNX 交回去。[Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 是这个格式的一个产生端；任何写出同样文件夹与 manifest 的东西都行。这些数据是游戏本身的美术与画面，所以 `data/` 底下的任何东西都不会被提交。
 
 ```text
 data/coc/
-├── art/                    来自游戏本身的文件，可重新生成
-│   ├── icons/<游戏版本>/       卡片图，每个单位一张透明 PNG
-│   └── buildings/<游戏版本>/   每栋建筑、城墙、陷阱、障碍物与装饰在村庄地图上的图
-├── screens/                真实画面，未标注
-│   ├── scout/day/          其他玩家主村庄的真实画面
-│   └── backgrounds/        空村庄画面
-├── synthetic/              本 repo 画出的合成画面，可重新生成
-│   └── <名称>/             一组合成画面
-├── pseudo/<name>/          由 checkpoint 标注的真实画面，供训练用
-└── exams/                  有标注的真实画面，无法取代
-    ├── battle_cards/       真实战斗卡片与其标注
-    ├── menus/              测试检测器用的标注画面
-    └── villages/           测试建筑类别用的标注村庄画面
+├── raw/                                     游戏给的原始数据，不编辑
+│   ├── art/
+│   │   ├── icons/<游戏版本>/                卡片图，每个单位一张透明 PNG
+│   │   └── buildings/<游戏版本>/            每栋建筑、城墙、陷阱、障碍物与装饰在村庄地图上的图
+│   ├── screens/<YYYYMMDD>_<来源>_<内容>/    一批真实画面，未标注
+│   └── backgrounds/                         空村庄画面
+├── synthetic/<YYYYMMDD>_<名称>_<数量>/      一组合成画面，由本 repo 画出
+├── labels/<YYYYMMDD>_<来源>_<标注者>/       raw 画面的标注，以及训练与验证清单
+└── eval/                                    测试集，冻结不动
+    ├── battle_cards/                        真实战斗卡片与其标注
+    ├── menus/                               测试检测器用的标注画面
+    └── villages/                            测试建筑类别用的标注村庄画面
 ```
 
-按数据来源分成五组。`art/` 切自游戏本身的文件，可以随时重新生成。`screens/` 是没人标注过的真实画面。`exams/` 是有标注的真实画面，由人工或 agent 标注，无法重新生成，请自行备份。`synthetic/` 放本 repo 用 `art/` 与 `screens/` 画出的合成画面组，每组都记下怎么重画一次。`pseudo/` 是用训练好的 checkpoint 标注 `screens/` 里的画面，可由两者重新生成。
+依数据的命运分成四个文件夹。`raw/` 是游戏给的原始数据：美术切自游戏本身的文件，可以重新产生；画面无法重新取得，请自行备份。`synthetic/` 放本 repo 用 `raw/` 画出的合成画面组，每组都记下怎么重画一次，所以可以重画。`labels/` 放用训练好的 checkpoint 对 `raw/screens/` 做的标注，以及把它们分成训练与验证画面的清单，不拷贝任何图片。`eval/` 是测试集：有标注的真实画面，由人工或 agent 标注。它从不用来训练或选 checkpoint，无法重新产生，只在明确决定时才会变动，请自行备份。
+
+`raw/screens/`、`synthetic/` 与 `labels/` 底下的文件夹命名为 `<YYYYMMDD>_<来源>_<内容>`：创建的日期、从哪来（`scout`、`village`）、内容是什么（`farming`、`armies`、`pseudo-v1`、`20k`）。数据集版本一旦指名某个文件夹，里面就不再变动：新数据是新文件夹加一个新的数据集文件（见[数据集版本](#%E6%95%B0%E6%8D%AE%E9%9B%86%E7%89%88%E6%9C%AC)）。
 
 `paths.coc_data_dir` 可以整个搬走。每台机器在 `configs/local/default.yaml`（git 会忽略）设置一次，或单次运行传入：
 
@@ -68,116 +69,133 @@ paths:
   coc_data_dir: D:/coc-data
 ```
 
-每个 manifest 里的图片路径都相对于该 manifest 所在的文件夹。`world` 是 `day`（主村庄）或 `night`（建筑大师基地）。数据配置文件把 `icons_dir` 指向版本文件夹（`art/icons/19.32.4`）；游戏更新后重新生成文件夹，并改掉该版本。
+每个 manifest 里的图片路径都相对于该 manifest 所在的文件夹。`world` 是 `day`（主村庄）或 `night`（建筑大师基地）。数据设置档把 `icons_dir` 指向版本文件夹（`raw/art/icons/19.32.4`）；游戏更新后重新产生文件夹，并改掉该版本。
 
-### `art/icons/<游戏版本>/`
+### `raw/art/icons/<游戏版本>/`
 
 ```text
-art/icons/19.32.4/
+raw/art/icons/19.32.4/
 ├── manifest.json
-├── overview.png      所有图标放在同一张总览图
+├── overview.png      所有图标拼在一张图上
 ├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
 └── night/{troops,heroes}/<Name>.png
 ```
 
-`manifest.json` 含 `game_version` 与 `icons`，每张图一条（19.32.4 共 152 条）：`file`、`world`、`kind`（`troops`、`super_troops`、`spells`、`siege_machines`、`heroes` 或 `event`）、`ability`（英雄技能图标为 true，与其英雄同一类）、`name`、`en` 与 `zh`（取自游戏数据表的名称）、`data_id` 与 `export`（游戏自己对这张图的名称）。类别就是单位，英雄与其技能图标算同一类，共 144 类。
+`manifest.json` 有 `game_version` 与 `icons`，每张图一笔（19.32.4 共 152 笔）：`file`、`world`、`kind`（`troops`、`super_troops`、`spells`、`siege_machines`、`heroes` 或 `event`）、`ability`（英雄的技能图标为 true，与其英雄共用一个类别）、`name`、`en` 与 `zh`（游戏数据表里的名称）、`data_id` 与 `export`（游戏自己给这张图的名称）。类别就是单位，英雄与其技能图标算一个：共 144 个。
 
-### `art/buildings/<游戏版本>/`
+### `raw/art/buildings/<游戏版本>/`
 
 ```text
-art/buildings/19.32.4/
+raw/art/buildings/19.32.4/
 ├── manifest.json
-├── overview.png      每个类别各一张
+├── overview.png      每个类别一张图
 └── day|night/<kind>/<Name>/<class_id>__<variant>.png
 ```
 
-每栋建筑在村庄地图上的样子，透明 PNG，以游戏自己的比例绘出（19.32.4 共 4,897 张）。`manifest.json` 含 `game_version`、`tile_units`（地图一格涵盖多少个图片像素：56）与 `images`，每张图一条：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最后一种是村庄的草地与地面，属于背景）、`name`、`en`、`zh`（游戏没有命名时为 null）、`data_id`（同样可能为 null）、`class_id`、`levels`（外观相同的第一级与最后一级）、`variant`、`footprint`（`[宽, 高]`，单位是格，`decoration` 与 `ground` 为 null）、`anchor`（`[x, y]`，图片中其占地后角所在的像素，见[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)）与 `export`。
+每栋建筑在村庄地图上画出的透明 PNG，采游戏自己的比例（19.32.4 共 4,897 张）。`manifest.json` 有 `game_version`、`tile_units`（一格地图占多少图片像素：56）与 `images`，每张图一笔：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最后一种是村庄的草地与地板，属于背景）、`name`、`en`、`zh`（游戏没命名时为 null）、`data_id`（同样可为 null）、`class_id`、`levels`（外观相同的第一与最后等级）、`variant`、`footprint`（以格数计的 `[宽, 高]`，`decoration` 与 `ground` 为 null）、`anchor`（`[x, y]`，图片中其占地后方角落所在的像素；见[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)）与 `export`。
 
-`variant` 为 `base` 表示普通图。会瞄准的防御建筑有 `turret00` 到 `turret15`（16 个方向），有第二种模式的另有 `alt_base` 与 `alt_turret00` 到 `alt_turret15`；矿与仓库有 `empty`、`half`、`full`；城墙零件是 `post`、`link1` 到 `link3` 与 `corner*`。[村庄检测器](#%E6%9D%91%E5%BA%84%E6%A3%80%E6%B5%8B%E5%99%A8)的合成村庄画面就是用这个文件夹画的。
+`variant` 为 `base` 表示一般图片。会瞄准的防御建筑有 `turret00` 到 `turret15`（16 个方向），有第二种模式的另有 `alt_base` 与 `alt_turret00` 到 `alt_turret15`；矿场与保存器有 `empty`、`half` 与 `full`；城墙件为 `post`、`link1` 到 `link3` 与 `corner*`。[村庄检测器](#%E6%9D%91%E5%BA%84%E6%A3%80%E6%B5%8B%E5%99%A8)的合成村庄画面就是用这个文件夹画的。
 
-### `exams/battle_cards/`
+### `raw/screens/<YYYYMMDD>_<来源>_<内容>/`
+
+对手主村庄的未标注 1600 x 900 PNG 画面，一个文件一张，每批 `ai_coc dataset scout` 搜集的画面一个文件夹。检测器的合成画面从这些文件夹借战场与 HUD，`pseudo_label` 也标注它们。文件夹里可以放一份记录侦查时带的军队的文件：
+
+- `army.json`：整批都是同一支军队，`{"units": {名称: 数量}, "siege": 名称, "spells": {名称: 数量}}`，用游戏的英文名称。
+- `armies.json`：整批轮流用好几支军队，`{"heroes": [名称], "armies": {"a1": {units, siege, spells}, ...}}`，军队标签 `a1` 到 `a9` 就是每个文件名里 `pseudo2-` 后面的那一段。
+
+目前的文件夹：
+
+| 文件夹                   | 画面数 | 内容                                                                                                                                       |
+| ------------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `20261129_scout_tests`   | 18     | 最初的侦查测试（`scout-check`、`scout-floor`、`scout-move-check`、`leave-check`）                                                          |
+| `20261130_scout_farming` | 500    | 农场军队（Dragons Squad 3、Balloon Squad 6、Archer 1、Sky Wagon、Rage Spell 4、Freeze Spell 3），由 `labels/20261201_scout_pseudo-v1` 标注 |
+| `20261201_scout_farming` | 164    | 同一支农场军队                                                                                                                             |
+| `20261201_scout_armies`  | 1,337  | 九支军队 `a1` 到 `a9`，每支都带四位英雄                                                                                                    |
+
+### `raw/backgrounds/`
+
+空主村庄的整张 1600 x 900 PNG 画面：没有建筑、没有军队。`empty-base-edit-as-left.png` 是画着格线的布局编辑器，也是下面 26.0 px 格宽的量测画面；村庄检测器把它的地板（编辑器按钮之间、托盘上方）铺在部分合成村庄底下，这里的其他文件都不读。
+
+### `eval/battle_cards/`
 
 ```text
-exams/battle_cards/
+eval/battle_cards/
 ├── cards.json   [{card, frame, box, world, centre, ...}]
-├── truth.json   {卡片 id: 单位英文名称}
-├── cards/       <卡片 id>.png，卡片切图（112 x 153）
-└── frames/      <frame>.png，卡片所切自的 1600 x 900 战斗画面
+├── truth.json   {卡片 id: 单位的英文名称}
+├── cards/       <卡片 id>.png，卡片裁切图（112 x 153）
+└── frames/      <frame>.png，卡片所取自的 1600 x 900 战斗画面
 ```
 
-`box` 是战斗画面像素中的 `[x1, y1, x2, y2]`，`centre` 是卡片的中心 x。这些画面也当作合成卡片后面的战场背景，同时是检测器必须通过的测试。`frames/worlds.tsv` 是可选的，用来指定画面属于哪座村庄（不含扩展名的文件名、一个 tab、`day` 或 `night`）；没列出的画面视为 `day`。
+`box` 是战斗画面像素中的 `[x1, y1, x2, y2]`，`centre` 是卡片中心的 x。这些画面是检测器必须通过的测试。选用的 `frames/worlds.tsv` 指定画面的村庄（不含扩展名的文件名、一个 tab、`day` 或 `night`）；没列出的画面视为 `day`。
 
-### `screens/scout/day/`
-
-未标注的 1600 x 900 PNG，每个文件是一个对手的主村庄画面。检测器的合成画面借用其战场区域。
-
-### `exams/menus/`
+### `eval/menus/`
 
 ```text
-exams/menus/
+eval/menus/
 ├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
-└── frames/       这些画面
+└── frames/       画面
 ```
 
-`screen` 是画面种类（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是单位英文名称，不计入成绩的框为 null，`style` 是图片的画法。
+`screen` 是画面种类（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是单位的英文名称，或 null 表示不计分的框，`style` 是图片的画法。
 
-### `exams/villages/`
+### `eval/villages/`
 
-版面与 `exams/menus/` 相同，是不同村庄的真实主村庄战斗或侦查画面，每栋建筑都框起来。`unit` 放建筑在 buildings manifest 里的 `class_id`（如 `Cannon_13`），藏得太深而不值得要求检测器找到的建筑为 null；`screen` 是 `village`，`style` 是占地（`2x2`、`3x3` 或 `4x4`）。框涵盖建筑图片露出的部分，被 HUD 或卡片列遮住的地方会被切掉。城墙、陷阱、障碍物与装饰不框。
+与 `eval/menus/` 相同的格式，用于不同村庄的真实主村庄战斗或侦查画面，每栋建筑都框起来。`unit` 放建筑在建筑 manifest 里的 `class_id`（如 `Cannon_13`），或 null 表示被遮得太多、不对检测器计分的建筑；`screen` 是 `village`，`style` 是占地大小（`2x2`、`3x3` 或 `4x4`）。框涵盖建筑图片露出的部分，被 HUD 或卡片列遮住处会被裁掉。城墙、陷阱、障碍物与装饰不框。
 
-### `screens/backgrounds/`
-
-空的主村庄整张 1600 x 900 PNG 画面：没有建筑，没有军队。`empty-base-edit-as-left.png` 是画着格线的布局编辑画面，下方的 26.0 px 格宽就是在这张上量的；村庄检测器把它的地面（按钮之间、托盘之上的部分）垫在部分合成村庄底下，这里没有其他文件会被读取。
-
-### `synthetic/<名称>/`
+### `synthetic/<YYYYMMDD>_<名称>_<数量>/`
 
 ```text
-synthetic/<名称>/
-├── set.json      这组是怎么画的
-├── labels.json   每张画面的框，格式同 exams/*/labels.json
-├── hud.png       盖在主村庄战斗画面上的 HUD
+synthetic/20261201_village_20k/
+├── set.json      这一组怎么画的
+├── labels.json   每张画面的框，格式同 eval/*/labels.json
+├── hud.png       盖在日间战斗画面上的 HUD
 └── frames/       <index>.jpg，1024 x 576
 ```
 
-由 `synthesize` 一次写出的一组合成画面，种类与比例和[村庄检测器](#%E6%9D%91%E5%BA%84%E6%A3%80%E6%B5%8B%E5%99%A8)训练时实时画的一样：村庄建筑都框起来并带卡片列的主村庄战斗画面、菜单画面、建筑大师基地画面，建筑涵盖每个等级。画面是干净的，尺寸就是网络的输入大小，JPEG 质量为 `quality`（默认 92）：训练时加的模糊、噪声与压缩不在里面。
+由 `synthesize` 一次写出的一组合成画面，种类与比例与[村庄检测器](#%E6%9D%91%E5%BA%84%E6%A3%80%E6%B5%8B%E5%99%A8)训练时即时画的一致：框好建筑的村庄上叠卡片列的日间战斗画面、菜单画面与建筑大师基地画面，各等级的建筑都有。画面干净、为网络的输入大小、以 `quality`（默认 92）存成 JPEG：训练会加上的模糊、杂讯与压缩不在里面。
 
-`labels.json` 和 `exams/*/labels.json` 一样列出 `screens`：`frames/` 下的 `file`、`screen`（`battle` 或 `menu`）、`world` 与 `boxes`，另外每张画面带 `index`。每个框有 `box`（画面的像素坐标）、`unit`（单位的英文名或建筑的 `class_id`；藏得太深而不值得要求检测器找到的建筑为 null）、`key`（label map 里该类别的 key，同样情况为 null）与 `style`（单位图片为 `battle` 或 `tile`，建筑为占地，null 框为 `building`）。
+`labels.json` 的 `screens` 与 `eval/*/labels.json` 一样：`file` 在 `frames/` 底下、`screen`（`battle` 或 `menu`）、`world` 与 `boxes`，另加每张画面的 `index`。框有画面像素中的 `box`、`unit`（单位的英文名称或建筑的 `class_id`，被遮得太多、不对检测器计分的建筑为 null）、`key`（类别在标签档里的 key，同样可为 null）与 `style`（单位图片为 `battle` 或 `tile`，建筑为占地大小，null 的框为 `building`）。
 
-`set.json` 记录 `seed`、`count`、`image_size`、`quality`、画这组用的数据设置（路径相对于 `data/coc/`）、切 HUD 用的画面、按顺序排列的类别 key 与 commit。第 `i` 张只由 seed 与 `i` 决定，HUD 只切一次并存成 `hud.png`，所以中断的运行会从中断处接着画，`count` 调大会补上缺的画面，同一个 commit 与设置会画出同一组；用不同设置写进同一个文件夹会被拒绝。
+`set.json` 记下 `seed`、`count`、`image_size`、`quality`、画这组时用的数据设置（路径相对于 `data/coc/`，维持画的当时的样子）、HUD 切自哪些画面、依序的类别 key 与 commit。第 `i` 张画面只由 seed 与 `i` 画出，HUD 只切一次存成 `hud.png`，所以中断的运行会从停下处接续，较大的 `count` 会补画缺的画面，同样的 commit 与设置画出同样的一组；用其他设置写进同一个文件夹会被拒绝。
 
 ```bash
-uv run --no-sync synthesize name=village-a count=2000             # 6 个 worker 进程，优先级低于普通
-uv run --no-sync synthesize name=village-a count=20000 workers=12  # 补上缺的画面
+uv run --no-sync synthesize name=20261201_village_2k count=2000              # 6 个低于一般优先权的 worker 行程
+uv run --no-sync synthesize name=20261201_village_20k count=20000 workers=12  # 12 个 worker；在中断的组上再跑一次会接续
 ```
 
-### `pseudo/<name>/`
+### `labels/<YYYYMMDD>_<来源>_<标注者>/`
 
 ```text
-pseudo/<name>/
-├── pseudo.json   标注时用的 checkpoint、阈值、区域与画面 glob
-├── train/        labels.json 与 frames/，格式同 exams/villages/
-└── val/          同上，用来选 checkpoint
+labels/20261201_scout_pseudo-v1/
+├── pseudo.json   标注时用的 checkpoint、门槛、区域与画面 glob
+├── labels.json   {"screens": [...]}，所有标注过的画面，格式同 eval/villages/
+├── train.txt     要训练的画面，每行一个 `file`
+└── val.txt       用来选 checkpoint 的画面
 ```
 
-由 `pseudo_label` 用检测器 checkpoint 标注的真实主村庄画面。最终分数达到 `keep_score`（0.7）的建筑检测成为带 `class_id` 与 `key` 的框；其他最终分数或中心分数达到 `ignore_score`（0.3）的检测（单位图也算）成为 `unit` 与 `key` 为 null、`style` 为 `ignore` 的框，`ignore_regions` 的每一块也是（默认是卡片行 `[0, 728, 1600, 900]`，每张侦察画面上都显示侦察者自己的军队）。每个框也带着检测的 `score`。按 `seed` 抽出 `val_count` 张（50）放进 `val/`，其余放进 `train/`，从读取处建立硬链接。同时存在于 `exams/` 下的画面（按文件名或内容）会被拒绝，已存在的文件夹也会。
+由 `pseudo_label` 用检测器 checkpoint 标注的真实日间村庄画面。每张画面的 `file` 是相对于 `data/coc/` 的路径（如 `raw/screens/20261130_scout_farming/<name>.png`），清单用同样的路径称呼画面，所以图片留在 `raw/`，不会被拷贝。最终分数达 `keep_score`（0.7）的建筑检测成为带 `class_id` 与 `key` 的框；其他最终分数或中心分数达 `ignore_score`（0.3）的检测（包含单位图片）成为 `unit` 与 `key` 为 null、`style` 为 `ignore` 的框，每个 `ignore_regions`（默认为卡片列 `[0, 728, 1600, 900]`，每张侦查画面上都会显示侦查者自己的军队）也是。每个框另带该检测的 `score`。依 `seed` 挑出的 `val_count`（50）张画面进 `val.txt`，其余进 `train.txt`。同时在 `eval/` 底下（依文件名或内容）的画面会被拒绝，已存在的文件夹也是。
 
 ```bash
-uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
 ```
+
+### 数据集版本
+
+`configs/data/dataset/<version>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<version>` 选用；`v2b.yaml` 是 village v2b 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
 
 ### 数据从哪来
 
-| 文件夹                                                   | 生成方式                                                            | 需要                                                                                                                  |
-| -------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `art/icons/`                                             | `ai_coc dataset icons --dir data/coc/art/icons`                     | Windows、已打开并装好游戏的 MuMu Player 12 或 LDPlayer 14（它从模拟器上读游戏自己的文件）；不碰画面，不花资源         |
-| `art/buildings/`                                         | `ai_coc dataset buildings --dir data/coc/art/buildings`             | 同上；需要几分钟                                                                                                      |
-| `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | 同上，游戏须为 1600x900，而且它会操作游戏：一个对手接一个对手搜索，每次搜索都花金币（`--keep-gold` 设置停下来的底线） |
-| `exams/battle_cards/`、`exams/menus/`、`exams/villages/` | 人工或 agent 标注                                                   | 无法重新生成                                                                                                          |
-| `screens/backgrounds/`                                   | 空村庄的截图，手动保存                                              | 无法重新生成                                                                                                          |
-| `synthetic/<名称>/`                                      | `uv run --no-sync synthesize name=<名称> count=<n>`                 | `art/` 与 `screens/`；可按 `set.json` 重画                                                                            |
-| `pseudo/<name>/`                                         | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<name>`        | 训练好的村庄检测器 checkpoint 与 `screens/scout/day/`                                                                 |
+| 文件夹                                                | 产生端                                                                                | 需要                                                                                                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `raw/art/icons/`                                      | `ai_coc dataset icons --dir data/coc/raw/art/icons`                                   | Windows，运行中并已安装游戏的 MuMu Player 12 或 LDPlayer 14（从仿真器读游戏本身的文件）；不碰任何画面、不花任何东西             |
+| `raw/art/buildings/`                                  | `ai_coc dataset buildings --dir data/coc/raw/art/buildings`                           | 同上；几分钟                                                                                                                    |
+| `raw/screens/<YYYYMMDD>_<来源>_<内容>/`               | `ai_coc dataset scout --dir data/coc/raw/screens/<YYYYMMDD>_scout_<内容> --count 100` | 同上，游戏为 1600x900，而且会操作游戏：一个接一个搜索对手，每次搜索都花金币（`--keep-gold` 设置停止的下限）；每一批用新的文件夹 |
+| `raw/backgrounds/`                                    | 空村庄的截屏，手动保存                                                                | 无法重新产生                                                                                                                    |
+| `eval/battle_cards/`、`eval/menus/`、`eval/villages/` | 由人工或 agent 标注                                                                   | 无法重新产生                                                                                                                    |
+| `synthetic/<YYYYMMDD>_<名称>_<数量>/`                 | `uv run --no-sync synthesize name=<名称> count=<数量>`                                | `raw/art/` 与 `raw/screens/`；依其 `set.json` 重画                                                                              |
+| `labels/<YYYYMMDD>_<来源>_<标注者>/`                  | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<名称>`                          | 训练好的村庄检测器 checkpoint 与 `raw/screens/`                                                                                 |
 
-`icons` 与 `buildings` 会在 `--dir` 里建一个以游戏版本命名的文件夹，同一版本再跑一次会整个换掉。游戏更新后两个都重跑一次；`scout` 与 `exams/` 不受影响。`exams/` 无法重新生成，请自行备份，手动保存的 `screens/backgrounds/` 也一样；`art/` 可以重新生成。
+`icons` 与 `buildings` 会在 `--dir` 里建一个以游戏版本命名的文件夹，同版本再跑一次会取代它。游戏更新后两个都再跑一次；`scout` 与 `eval/` 照常可用。`eval/` 与 `raw/` 底下的画面无法重新产生，请自行备份，手动保存的 `raw/backgrounds/` 也是；`raw/art/` 可以重新产生。
 
 ## 村庄地图几何
 
@@ -198,7 +216,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 '
 
 ### 数据
 
-训练读取 `art/icons/`（合成卡片）与 `exams/battle_cards/`（真实卡片：测试集，以及合成卡片后面的战场背景），见[数据格式](#%E6%95%B0%E6%8D%AE%E6%A0%BC%E5%BC%8F)。训练只需要 `art/icons/`；没有 `exams/battle_cards/` 时改用合成卡片测试，没有 `exams/battle_cards/frames/` 时合成背景改为噪声。
+训练读取 `raw/art/icons/`（合成卡片）与 `raw/screens/20261130_scout_farming/`（它们后面的战场背景），并用 `eval/battle_cards/`（真实卡片）测试，见[数据格式](#%E6%95%B0%E6%8D%AE%E6%A0%BC%E5%BC%8F)。训练只需要 `raw/art/icons/`；没有 `eval/battle_cards/` 时改用合成卡片测试，没有那些画面时合成背景改为杂讯。`eval/` 底下的任何东西都不会当背景。
 
 ### 训练
 
@@ -235,12 +253,12 @@ ONNX 模型的输入是卡片切图（在 1600x900 战斗画面上以卡片中�
 
 检测器的输入是整张画面，输出画面上每个单位图片的框，各附单位（与分类器相同的类别与标签对照）与分数，不论游戏把图片画在哪里、画多大：战斗卡片列、军队编辑的卡片与小图、已保存的军队、增援窗口、聊天请求。不必先把图片切出来。它是单阶段、无 anchor 的网络：ResNet18 特征金字塔在 8 x 8 px 的格子上预测每一格是图片中心的可能性、围住它的框与单位。
 
-训练只用合成画面。十张里有六张是战斗画面，按游戏的排法放一列 1 到 14 张合成卡片（卡片间距 120 到 127 px，部队、援军部队、攻城机器、英雄、法术之间留较宽的间隔，卡片列滚动超出画面边缘时卡片被切掉，最后一张后面有空格）。其余是菜单：窗口与面板上排着格状或互相重叠成列的单位小图，宽 44 到 200 px，带着那些画面会加的标记（数量、等级徽章、信息按钮、人口或费用栏），有些变灰或半透明，旁边还有不含单位的诱饵小图与小徽章，代替英雄装备与宠物，一律不框。两种画面的背景战场都取自 `screens/scout/day/`。
+训练只用合成画面。十张里有六张是战斗画面，按游戏的排法放一列 1 到 14 张合成卡片（卡片间距 120 到 127 px，部队、援军部队、攻城机器、英雄、法术之间留较宽的间隔，卡片列滚动超出画面边缘时卡片被切掉，最后一张后面有空格）。其余是菜单：窗口与面板上排着格状或互相重叠成列的单位小图，宽 44 到 200 px，带着那些画面会加的标记（数量、等级徽章、信息按钮、人口或费用栏），有些变灰或半透明，旁边还有不含单位的诱饵小图与小徽章，代替英雄装备与宠物，一律不框。两种画面的背景战场都取自 `raw/screens/20261130_scout_farming/`。
 
-测试用训练从不使用的真实画面：`exams/battle_cards/frames/` 里 77 张标注好的战斗画面，是必须持续通过的门槛；以及 `exams/menus/` 里的画面，每个框都标记其图片样式，所以报告会分样式各自计分。
+测试用训练从不使用的真实画面：`eval/battle_cards/frames/` 里 77 张标注好的战斗画面，是必须持续通过的门槛；以及 `eval/menus/` 里的画面，每个框都标记其图片样式，所以报告会分样式各自计分。
 
 ```text
-data/coc/exams/menus/
+data/coc/eval/menus/
 ├── labels.json   每张画面：文件、画面种类、村庄，以及各个框（像素坐标、单位英文名称，或不计分的框为 null、样式）
 └── frames/       这些画面
 ```
@@ -282,12 +300,12 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 
 同一个网络也找出主村庄的建筑，并附上等级：buildings manifest 里每一种外观一个类别（所有 `kind: building`、`world: day` 的 `class_id`，游戏版本 19.32.4 共 487 个），涵盖其 `levels` 内的等级，排在 144 个单位类别之后。城墙、陷阱、障碍物、装饰与建筑大师基地的建筑不是类别。
 
-没有任何来源提供真实画面上建筑的位置，所以只用合成画面训练，由[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)用 `art/buildings/` 的图画出：
+没有任何来源提供真实画面上建筑的位置，所以只用合成画面训练，由[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)用 `raw/art/buildings/` 的图画出：
 
-- **村庄。** manifest 的 `ground` 图片（偶尔也用 `screens/backgrounds/` 里布局编辑画面的地面），调整色调来代表其他场景，每格随机 24 到 30 px，地图中心落在画面中心附近的任意位置。每个基地有一个等级，各种建筑的数量大约和真实基地一样（一座大本营、最多六座金矿、很少出现隐形电磁塔，因为侦查时看不到），每栋都取该种建筑里最接近这个等级的类别，有些基地则不分等级；城墙也跟着这个等级。四个基地里有三个照玩家的盖法挤在一起：一个大小刚好以真实基地的密度装下所有建筑的方格，四周与中间有城墙，建筑放在里面，墓碑散在建筑之间，挤不进去的放到城墙外。其余的建筑散在 44 格见方内或往中间挤，配上成段与成圈的城墙。样式随机（炮塔方向、填充程度、另一种模式），有的建筑底下垫一块较暗的占地色块，障碍物多半落在外围一圈，装饰到处都有，一律不框。没有陷阱：对手的陷阱是看不见的。建筑周围一格内战斗时不能下兵的地面会变暗，常常是一格一格的棋盘纹，外面围一条细红线；部落城堡上方多半有部落徽章（带等级）和大字描边的部落名称。
-- **画面。** 主村庄战斗画面把每张真实战斗与侦查画面共有的 HUD 盖在村庄上，这个 HUD 是从 `screens/scout/day/` 与 `exams/battle_cards/frames/` 的真实主村庄画面中最多 48 张切出来的（各画面之间不变的部分；建筑测试画面不用），写上随机名称与战利品，并像单位检测器一样加上卡片列。被 HUD 或卡片列遮住的建筑，按露出的部分框起来，大半被遮住的建筑是不计入成绩的框。菜单与建筑大师基地画面站在没有建筑的村庄上，所以没有任何未框的建筑会进到网络；不再有真实画面借出战场，`screens/scout/day/` 空出来可以拿来测试。
+- **村庄。** manifest 的 `ground` 图片（偶尔也用 `raw/backgrounds/` 里布局编辑画面的地面），调整色调来代表其他场景，每格随机 24 到 30 px，地图中心落在画面中心附近的任意位置。每个基地有一个等级，各种建筑的数量大约和真实基地一样（一座大本营、最多六座金矿、很少出现隐形电磁塔，因为侦查时看不到），每栋都取该种建筑里最接近这个等级的类别，有些基地则不分等级；城墙也跟着这个等级。四个基地里有三个照玩家的盖法挤在一起：一个大小刚好以真实基地的密度装下所有建筑的方格，四周与中间有城墙，建筑放在里面，墓碑散在建筑之间，挤不进去的放到城墙外。其余的建筑散在 44 格见方内或往中间挤，配上成段与成圈的城墙。样式随机（炮塔方向、填充程度、另一种模式），有的建筑底下垫一块较暗的占地色块，障碍物多半落在外围一圈，装饰到处都有，一律不框。没有陷阱：对手的陷阱是看不见的。建筑周围一格内战斗时不能下兵的地面会变暗，常常是一格一格的棋盘纹，外面围一条细红线；部落城堡上方多半有部落徽章（带等级）和大字描边的部落名称。
+- **画面。** 主村庄战斗画面把每张真实战斗与侦查画面共有的 HUD 盖在村庄上，这个 HUD 是从 `raw/screens/` 的真实主村庄画面中最多 48 张切出来的（各画面之间不变的部分；建筑测试画面不用），写上随机名称与战利品，并像单位检测器一样加上卡片列。被 HUD 或卡片列遮住的建筑，按露出的部分框起来，大半被遮住的建筑是不计入成绩的框。菜单与建筑大师基地画面站在没有建筑的村庄上，所以没有任何未框的建筑会进到网络；不再有真实画面借出战场，`raw/screens/` 底下的画面空出来可以拿来测试。
 
-测试仍用单位测试画面，每张画面只对单位图片计分；也用 `exams/villages/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
+测试仍用单位测试画面，每张画面只对单位图片计分；也用 `eval/villages/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
 
 ```bash
 uv run --no-sync train experiment=village
@@ -296,11 +314,12 @@ uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` 与 `experiment=village_v2b` 只从文件训练，不画任何画面：从每次运行在 `model.init_weights` 指定的 checkpoint 权重开始（`null` 则只从 ImageNet backbone 开始），照原样读取 `data.synthetic_dirs` 里的合成集，并按 `pseudo/scout-v1/val/` 上只算建筑的 `val/right`（其标注建筑在分数阈值下被找对的比例）保留 checkpoint。`village_v2b` 另外让 `pseudo/scout-v1/train/` 占每个 batch 的 `real_share`（0.3），两者没有其他差别。没有类别的框在那里什么都不教，既不教有建筑也不教没有。训练画面在加载时加上劣化与色彩抖动，真实画面另外随机放大最多 `real_zoom`（1.25）倍；6 个 loader worker 以低于正常的优先级运行。不读 `exams/` 下的任何文件夹，两者也都不跑测试步骤：exams 照上面用 `evaluate` 评分。
+`experiment=village_v2a` 与 `experiment=village_v2b` 只从文件训练，不画任何画面：从每次运行在 `model.init_weights` 指定的 checkpoint 权重开始（`null` 则只从 ImageNet backbone 开始），并依数据集版本的 `val_lists` 上只算建筑的 `val/right`（其标注建筑在分数门槛下被找对的比例）保留 checkpoint。数据来自 `configs/data/dataset/<version>.yaml`（见[数据集版本](#%E6%95%B0%E6%8D%AE%E9%9B%86%E7%89%88%E6%9C%AC)）：`village_v2b` 是 `village_v2a` 搭配 `v2b`，后者另外让 `train.txt` 的 450 张标注过的真实画面占每个 batch 的 `real_share`（0.3）。没有类别的框在那里什么都不教，既不教有建筑也不教没有。训练画面在加载时加上劣化与色彩抖动，真实画面另外随机放大最多 `real_zoom`（1.25）倍；6 个 loader worker 以低于一般的优先权运行。不读 `eval/` 底下的任何东西，两者也都不跑测试步骤：测试集照上面用 `evaluate` 评分。
 
 ```bash
-uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # 数据集 v2b
+uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
 ```
 
 输入与解码都和单位检测器相同，只是每张输出 300 行而不是 100 行（一座满的基地有远超过 100 栋建筑），每行 631 个 logit。标签对照先列单位再列建筑：建筑的条目有 `kind: building`、其 `class_id`、`levels` 与 `footprint`。每个建筑类别都是 `day` 类别，所以在建筑大师基地画面上没有任何一个能胜出。
@@ -309,7 +328,7 @@ uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_
 
 整条流程只需要这个 repo 与 `data/coc/`。每一步只读 `data/coc/` 与传给它的 checkpoint 路径，运行结果写在 `logs/<task>/runs/<日期>_<时间>/`（`paths.log_dir`）。
 
-1. **准备 `data/coc/`。** 它被 git 忽略，每台机器自行放入：`art/icons/<游戏版本>/`、`art/buildings/<游戏版本>/` 与 `screens/scout/day/` 来自 `ai_coc dataset icons`、`ai_coc dataset buildings` 与 `ai_coc dataset scout`（见[数据从哪来](#%E6%95%B0%E6%8D%AE%E4%BB%8E%E5%93%AA%E6%9D%A5)）；`exams/` 与 `screens/backgrounds/` 是手动保存的，无法重新生成。放在别处时把 `paths.coc_data_dir` 指过去。
+1. **准备 `data/coc/`。** 它被 git 忽略，每台机器自行放入：`raw/art/icons/<游戏版本>/`、`raw/art/buildings/<游戏版本>/` 与每批侦查一个日期文件夹的 `raw/screens/` 来自 `ai_coc dataset icons`、`ai_coc dataset buildings` 与 `ai_coc dataset scout`（见[数据从哪来](#%E6%95%B0%E6%8D%AE%E4%BB%8E%E5%93%AA%E6%9D%A5)）；`eval/` 与 `raw/backgrounds/` 是手动保存的，无法重新产生。放在别处时把 `paths.coc_data_dir` 指过去。
 
 2. **安装** GPU 与 ONNX extras：
 
@@ -317,25 +336,25 @@ uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_
     uv sync --extra cu132 --extra onnx --all-groups
     ```
 
-3. **画一组合成集**到 `synthetic/<名称>/`：
+3. **画一组合成集**到 `synthetic/<YYYYMMDD>_<名称>_<数量>/`：
 
     ```bash
-    uv run --no-sync synthesize name=village-a count=20000
+    uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **用 checkpoint 标注真实画面**到 `pseudo/<名称>/train/` 与 `pseudo/<名称>/val/`：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片行 `[0, 728, 1600, 900]`，成为不计分的框；同时是 exam 的画面会被拒绝。第一个 checkpoint 来自训练时边画画面的 `train experiment=village`。
+4. **用 checkpoint 标注真实画面**到 `labels/<YYYYMMDD>_<来源>_<标注者>/`，由 `train.txt` 与 `val.txt` 列出两部分的画面：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片列 `[0, 728, 1600, 900]`，成为不计分的框；同时是测试画面的画面会被拒绝。第一个 checkpoint 来自训练时边画画面的 `train experiment=village`。
 
     ```bash
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
     ```
 
-5. **训练** `village_v2a`（只有合成画面）或 `village_v2b`（再加上标注过的真实画面）。两者都跑完 8 个 epoch，写出 `checkpoints/epoch_<n>.ckpt`（在 `pseudo/scout-v1/val/` 上 `val/right` 最好的 epoch）与 `checkpoints/last.ckpt`。验证标注就是标注用 checkpoint 自己有把握的检测，所以那个 checkpoint 在 `val/right` 上约为 1.0，它漏掉的建筑在那里不算分，只有 exams 看得到：
+5. 在 `configs/data/dataset/<version>.yaml` **指定数据**（合成集、训练清单与验证清单），如 `v2b.yaml`，然后在上面**训练** `village_v2a` 或 `village_v2b`。两者都跑完 8 个 epoch，写出 `checkpoints/epoch_<n>.ckpt`（在该版本验证清单上 `val/right` 最好的 epoch）与 `checkpoints/last.ckpt`。验证标注就是标注用 checkpoint 自己有把握的检测，所以那个 checkpoint 在 `val/right` 上约为 1.0，它漏掉的建筑在那里不算分，只有测试集看得到：
 
     ```bash
-    uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt
+    uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
     ```
 
-6. **为 exams 评分**（`exams/battle_cards/`、`exams/menus/`、`exams/villages/`），前面任何一步都不读它们。运行会写出 `detect_report.json`（在 `model.score_threshold`（0.7）下的计数，分类别、分占地大小、也分建筑种类）与 `detect_review.png`；加上 `model.score_threshold=0.3` 则改在 0.3 计数：
+6. **为测试集评分**（`eval/battle_cards/`、`eval/menus/`、`eval/villages/`），前面任何一步都不读它们。运行会写出 `detect_report.json`（在 `model.score_threshold`（0.7）下的计数，分类别、分占地大小、也分建筑种类）与 `detect_review.png`；加上 `model.score_threshold=0.3` 则改在 0.3 计数：
 
     ```bash
     uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt

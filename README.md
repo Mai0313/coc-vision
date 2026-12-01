@@ -43,22 +43,23 @@ Everything the models train and test on lives in one folder, `data/coc/`, and th
 
 ```text
 data/coc/
-├── art/                            from the game's own files, regenerable
-│   ├── icons/<game version>/       card pictures, one transparent PNG per unit
-│   └── buildings/<game version>/   village-map pictures of every building, wall, trap, obstacle and decoration
-├── screens/                        real screens, unlabelled
-│   ├── scout/day/                  real screens of other players' home villages
-│   └── backgrounds/                empty-village screens
-├── synthetic/                      synthetic screens drawn by this repository, regenerable
-│   └── <name>/                     one synthetic screen set
-├── pseudo/<name>/                  real screens labelled by a checkpoint, for training
-└── exams/                          real screens with labels, irreplaceable
-    ├── battle_cards/               real battle cards with their labels
-    ├── menus/                      labelled screens for testing the detector
-    └── villages/                   labelled village screens for testing the building classes
+├── raw/                                     what the game gave us, never edited
+│   ├── art/
+│   │   ├── icons/<game version>/            card pictures, one transparent PNG per unit
+│   │   └── buildings/<game version>/        village-map pictures of every building, wall, trap, obstacle and decoration
+│   ├── screens/<YYYYMMDD>_<source>_<content>/   one batch of real screens, unlabelled
+│   └── backgrounds/                         empty-village screens
+├── synthetic/<YYYYMMDD>_<name>_<count>/     one synthetic screen set, drawn by this repository
+├── labels/<YYYYMMDD>_<source>_<labeler>/    labels of raw screens, and the train and val lists
+└── eval/                                    the test set, frozen
+    ├── battle_cards/                        real battle cards with their labels
+    ├── menus/                               labelled screens for testing the detector
+    └── villages/                            labelled village screens for testing the building classes
 ```
 
-Five groups, by where the data comes from. `art/` is cut from the game's own files and can be regenerated. `screens/` holds real screens nobody labelled. `exams/` holds real screens with labels, made by hand or by an agent: it cannot be regenerated, so back it up. `synthetic/` holds screen sets this repository drew from `art/` and `screens/`; each records how to draw it again. `pseudo/` holds screens from `screens/` labelled by a trained checkpoint, regenerable from both.
+Four folders, by what happens to the data. `raw/` is what the game gave us: the art is cut from the game's own files and can be regenerated, the screens cannot be recreated, so back them up. `synthetic/` holds screen sets this repository drew from `raw/`; each records how to draw it again, so a set can be redrawn. `labels/` holds the labels of `raw/screens/` made by a trained checkpoint, with the lists that split them into training and validation screens; no picture is copied into it. `eval/` is the test set: real screens with labels made by hand or by an agent. It is never trained on or used to choose a checkpoint, it cannot be regenerated, and it only changes by an explicit decision, so back it up.
+
+A folder under `raw/screens/`, `synthetic/` or `labels/` is named `<YYYYMMDD>_<source>_<content>`: the day it was made, where it came from (`scout`, `village`) and what it holds (`farming`, `armies`, `pseudo-v1`, `20k`). Once a dataset version names a folder, nothing in it changes: new data is a new folder and a new dataset file (see [Dataset versions](#dataset-versions)).
 
 `paths.coc_data_dir` relocates the whole folder. Set it once per machine in `configs/local/default.yaml` (ignored by git), or pass it for one run:
 
@@ -68,12 +69,12 @@ paths:
   coc_data_dir: D:/coc-data
 ```
 
-Picture paths in every manifest are relative to the folder holding that manifest. `world` is `day` (home village) or `night` (builder base). The data configs point `icons_dir` at the version folder (`art/icons/19.32.4`); after a game update, regenerate the folder and change that version.
+Picture paths in every manifest are relative to the folder holding that manifest. `world` is `day` (home village) or `night` (builder base). The data configs point `icons_dir` at the version folder (`raw/art/icons/19.32.4`); after a game update, regenerate the folder and change that version.
 
-### `art/icons/<game version>/`
+### `raw/art/icons/<game version>/`
 
 ```text
-art/icons/19.32.4/
+raw/art/icons/19.32.4/
 ├── manifest.json
 ├── overview.png      every icon on one sheet
 ├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
@@ -82,10 +83,10 @@ art/icons/19.32.4/
 
 `manifest.json` holds `game_version` and `icons`, one entry per picture (152 for 19.32.4): `file`, `world`, `kind` (`troops`, `super_troops`, `spells`, `siege_machines`, `heroes` or `event`), `ability` (true for a hero's ability icon, which shares its hero's class), `name`, `en` and `zh` (names from the game's tables), `data_id` and `export` (the game's own name for the picture). The classes are the units, a hero and its ability icon counting as one: 144 of them.
 
-### `art/buildings/<game version>/`
+### `raw/art/buildings/<game version>/`
 
 ```text
-art/buildings/19.32.4/
+raw/art/buildings/19.32.4/
 ├── manifest.json
 ├── overview.png      one picture of each class
 └── day|night/<kind>/<Name>/<class_id>__<variant>.png
@@ -95,89 +96,106 @@ Transparent PNGs of every building as the village map draws it, at the game's ow
 
 `variant` is `base` for the plain picture. A defence that aims has `turret00` to `turret15` (16 directions) and, with a second mode, `alt_base` and `alt_turret00` to `alt_turret15`; a mine or storage has `empty`, `half` and `full`; wall pieces are `post`, `link1` to `link3` and `corner*`. The [village detector](#village-detector) draws its synthetic village screens from this folder.
 
-### `exams/battle_cards/`
+### `raw/screens/<YYYYMMDD>_<source>_<content>/`
+
+Unlabelled 1600 x 900 PNG screens of opponents' home villages, one file each, one folder per batch `ai_coc dataset scout` collected. The detector's synthetic screens borrow their battlefield and their HUD from these folders, and `pseudo_label` labels them. A folder may carry a record of the army the scout had on every screen of it:
+
+- `army.json` for a batch of one army: `{"units": {name: count}, "siege": name, "spells": {name: count}}`, the game's English names.
+- `armies.json` for a batch that cycled through several, `{"heroes": [names], "armies": {"a1": {units, siege, spells}, ...}}`, the army labels `a1` to `a9` being the part of each file name after `pseudo2-`.
+
+The folders so far:
+
+| Folder                   | Screens | What it is                                                                                                                                            |
+| ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261129_scout_tests`   | 18      | the first scouting checks (`scout-check`, `scout-floor`, `scout-move-check`, `leave-check`)                                                           |
+| `20261130_scout_farming` | 500     | the farming army (Dragons Squad 3, Balloon Squad 6, Archer 1, Sky Wagon, Rage Spell 4, Freeze Spell 3), labelled by `labels/20261201_scout_pseudo-v1` |
+| `20261201_scout_farming` | 164     | the same farming army                                                                                                                                 |
+| `20261201_scout_armies`  | 1,337   | nine armies, `a1` to `a9`, each with the four heroes                                                                                                  |
+
+### `raw/backgrounds/`
+
+Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on; the village detector lays its floor (between the editor's buttons and above its tray) under some synthetic villages and reads no other file here.
+
+### `eval/battle_cards/`
 
 ```text
-exams/battle_cards/
+eval/battle_cards/
 ├── cards.json   [{card, frame, box, world, centre, ...}]
 ├── truth.json   {card id: the unit's English name}
 ├── cards/       <card id>.png, the card crops (112 x 153)
 └── frames/      <frame>.png, the 1600 x 900 battle screens the cards were cut from
 ```
 
-`box` is `[x1, y1, x2, y2]` in the battle screen's pixels and `centre` the card's centre x. The frames also serve as battlefield behind synthetic cards, and are the detector's must-pass test. An optional `frames/worlds.tsv` names a screen's village (the file name without its extension, a tab, `day` or `night`); screens it leaves out count as `day`.
+`box` is `[x1, y1, x2, y2]` in the battle screen's pixels and `centre` the card's centre x. The frames are the detector's must-pass test. An optional `frames/worlds.tsv` names a screen's village (the file name without its extension, a tab, `day` or `night`); screens it leaves out count as `day`.
 
-### `screens/scout/day/`
-
-Unlabelled 1600 x 900 PNG screens of opponents' home villages, one file each. The detector's synthetic screens borrow their battlefield.
-
-### `exams/menus/`
+### `eval/menus/`
 
 ```text
-exams/menus/
+eval/menus/
 ├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
 └── frames/       the screens
 ```
 
 `screen` is the kind of screen (`army`, `donate` and so on), `box` is `[x1, y1, x2, y2]` in pixels, `unit` the English unit name or null for a box nobody is charged for, and `style` how the picture is drawn.
 
-### `exams/villages/`
+### `eval/villages/`
 
-The same layout as `exams/menus/`, for real home village battle or scout screens of different villages with every building boxed. `unit` holds the building's `class_id` from the buildings manifest (such as `Cannon_13`), or null for a building too hidden to charge a detector for; `screen` is `village` and `style` the footprint (`2x2`, `3x3` or `4x4`). A box spans what shows of the building's picture, clipped where the HUD or the card row covers it. Walls, traps, obstacles and decorations are not boxed.
+The same layout as `eval/menus/`, for real home village battle or scout screens of different villages with every building boxed. `unit` holds the building's `class_id` from the buildings manifest (such as `Cannon_13`), or null for a building too hidden to charge a detector for; `screen` is `village` and `style` the footprint (`2x2`, `3x3` or `4x4`). A box spans what shows of the building's picture, clipped where the HUD or the card row covers it. Walls, traps, obstacles and decorations are not boxed.
 
-### `screens/backgrounds/`
-
-Whole 1600 x 900 PNG screens of an empty home village: no buildings, no army. `empty-base-edit-as-left.png` is the layout editor with its tile lines drawn, and the frame the 26.0 px tile size below was measured on; the village detector lays its floor (between the editor's buttons and above its tray) under some synthetic villages and reads no other file here.
-
-### `synthetic/<name>/`
+### `synthetic/<YYYYMMDD>_<name>_<count>/`
 
 ```text
-synthetic/<name>/
+synthetic/20261201_village_20k/
 ├── set.json      how the set was drawn
-├── labels.json   every screen's boxes, in the format of exams/*/labels.json
+├── labels.json   every screen's boxes, in the format of eval/*/labels.json
 ├── hud.png       the HUD laid over its day battle screens
 └── frames/       <index>.jpg, 1024 x 576
 ```
 
 A set of synthetic screens written once by `synthesize`, of the kinds and in the proportions the [village detector](#village-detector)'s training draws on the fly: day battle screens over a village with its buildings boxed and the card row, menu screens and builder base screens, buildings at every level. The screens are clean, at the network's input size, JPEG at `quality` (92 by default): the blur, noise and compression training adds are not in them.
 
-`labels.json` lists `screens` as `exams/*/labels.json` does: `file` under `frames/`, `screen` (`battle` or `menu`), `world` and `boxes`, plus each screen's `index`. A box has its `box` in the frame's pixels, `unit` (a unit's English name or a building's `class_id`, null for a building too hidden to charge a detector for), `key` (the class's key in the label map, null likewise) and `style` (`battle` or `tile` for a unit picture, the footprint for a building, `building` for a null box).
+`labels.json` lists `screens` as `eval/*/labels.json` does: `file` under `frames/`, `screen` (`battle` or `menu`), `world` and `boxes`, plus each screen's `index`. A box has its `box` in the frame's pixels, `unit` (a unit's English name or a building's `class_id`, null for a building too hidden to charge a detector for), `key` (the class's key in the label map, null likewise) and `style` (`battle` or `tile` for a unit picture, the footprint for a building, `building` for a null box).
 
-`set.json` holds the `seed`, `count`, `image_size`, `quality`, the data settings the set was drawn with (paths relative to `data/coc/`), the frames the HUD was cut from, the classes' keys in order and the commit. Screen `i` is drawn from the seed and `i` alone and the HUD is cut once into `hud.png`, so a stopped run resumes where it stopped, a larger `count` adds screens, and the same commit and settings draw the same set; a run with other settings into the same folder is refused.
+`set.json` holds the `seed`, `count`, `image_size`, `quality`, the data settings the set was drawn with (paths relative to `data/coc/`, as they were when it was drawn), the frames the HUD was cut from, the classes' keys in order and the commit. Screen `i` is drawn from the seed and `i` alone and the HUD is cut once into `hud.png`, so a stopped run resumes where it stopped, a larger `count` adds screens, and the same commit and settings draw the same set; a run with other settings into the same folder is refused.
 
 ```bash
-uv run --no-sync synthesize name=village-a count=2000             # 6 worker processes below normal priority
-uv run --no-sync synthesize name=village-a count=20000 workers=12  # adds the screens it lacks
+uv run --no-sync synthesize name=20261201_village_2k count=2000              # 6 worker processes below normal priority
+uv run --no-sync synthesize name=20261201_village_20k count=20000 workers=12  # 12 workers; running it again on a stopped set resumes it
 ```
 
-### `pseudo/<name>/`
+### `labels/<YYYYMMDD>_<source>_<labeler>/`
 
 ```text
-pseudo/<name>/
+labels/20261201_scout_pseudo-v1/
 ├── pseudo.json   the checkpoint, thresholds, regions and screen glob it was labelled with
-├── train/        labels.json and frames/, in the format of exams/villages/
-└── val/          the same, for choosing a checkpoint
+├── labels.json   {"screens": [...]}, every labelled screen, in the format of eval/villages/
+├── train.txt     the screens to train on, one `file` per line
+└── val.txt       the screens for choosing a checkpoint
 ```
 
-Real day village screens labelled by `pseudo_label` with a detector checkpoint. A building detection whose final score reaches `keep_score` (0.7) is a box with its `class_id` and `key`; any other detection whose final or centre score reaches `ignore_score` (0.3), unit pictures included, is a box with `unit` and `key` null and `style` `ignore`, as is each of `ignore_regions` (by default the card row, `[0, 728, 1600, 900]`, which shows the scout's own army on every scout screen). Each box also carries the detection's `score`. `val_count` screens (50) picked by `seed` go to `val/`, the rest to `train/`, hard-linked from where they were read. A screen that is also under `exams/`, by file name or by content, is refused, and so is an existing folder.
+Real day village screens labelled by `pseudo_label` with a detector checkpoint. Each screen's `file` is its path relative to `data/coc/` (such as `raw/screens/20261130_scout_farming/<name>.png`), and a list names screens by the same path, so the pictures stay in `raw/` and are never copied. A building detection whose final score reaches `keep_score` (0.7) is a box with its `class_id` and `key`; any other detection whose final or centre score reaches `ignore_score` (0.3), unit pictures included, is a box with `unit` and `key` null and `style` `ignore`, as is each of `ignore_regions` (by default the card row, `[0, 728, 1600, 900]`, which shows the scout's own army on every scout screen). Each box also carries the detection's `score`. `val_count` screens (50) picked by `seed` go to `val.txt`, the rest to `train.txt`. A screen that is also under `eval/`, by file name or by content, is refused, and so is an existing folder.
 
 ```bash
-uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
 ```
+
+### Dataset versions
+
+`configs/data/dataset/<version>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<version>`; `v2b.yaml` is the data village v2b trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
 
 ### Where it comes from
 
-| Folder                                                   | Producer                                                            | Needs                                                                                                                                                                   |
-| -------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `art/icons/`                                             | `ai_coc dataset icons --dir data/coc/art/icons`                     | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing              |
-| `art/buildings/`                                         | `ai_coc dataset buildings --dir data/coc/art/buildings`             | the same; a few minutes                                                                                                                                                 |
-| `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at) |
-| `exams/battle_cards/`, `exams/menus/`, `exams/villages/` | labelled by hand or by an agent                                     | cannot be regenerated                                                                                                                                                   |
-| `screens/backgrounds/`                                   | screenshots of an empty village, kept by hand                       | cannot be regenerated                                                                                                                                                   |
-| `synthetic/<name>/`                                      | `uv run --no-sync synthesize name=<name> count=<n>`                 | `art/` and `screens/`; drawn again from its `set.json`                                                                                                                  |
-| `pseudo/<name>/`                                         | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<name>`        | a trained village detector checkpoint and `screens/scout/day/`                                                                                                          |
+| Folder                                                | Producer                                                                                 | Needs                                                                                                                                                                                                |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `raw/art/icons/`                                      | `ai_coc dataset icons --dir data/coc/raw/art/icons`                                      | Windows, MuMu Player 12 or LDPlayer 14 running with the game installed (it reads the game's own files off the emulator); touches no screen, spends nothing                                           |
+| `raw/art/buildings/`                                  | `ai_coc dataset buildings --dir data/coc/raw/art/buildings`                              | the same; a few minutes                                                                                                                                                                              |
+| `raw/screens/<YYYYMMDD>_<source>_<content>/`          | `ai_coc dataset scout --dir data/coc/raw/screens/<YYYYMMDD>_scout_<content> --count 100` | the same, with the game at 1600x900, and it drives the game: it searches opponent after opponent and every search costs gold (`--keep-gold` sets the floor it stops at); a new folder for each batch |
+| `raw/backgrounds/`                                    | screenshots of an empty village, kept by hand                                            | cannot be regenerated                                                                                                                                                                                |
+| `eval/battle_cards/`, `eval/menus/`, `eval/villages/` | labelled by hand or by an agent                                                          | cannot be regenerated                                                                                                                                                                                |
+| `synthetic/<YYYYMMDD>_<name>_<count>/`                | `uv run --no-sync synthesize name=<name> count=<n>`                                      | `raw/art/` and `raw/screens/`; drawn again from its `set.json`                                                                                                                                       |
+| `labels/<YYYYMMDD>_<source>_<labeler>/`               | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<name>`                             | a trained village detector checkpoint and `raw/screens/`                                                                                                                                             |
 
-`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and `exams/` keep working. `exams/` cannot be regenerated, so back it up, and `screens/backgrounds/` too, which is kept by hand; `art/` can be regenerated.
+`icons` and `buildings` put a folder named for the game version inside `--dir`, and a second run on the same version replaces it. Run both again after a game update; `scout` and `eval/` keep working. `eval/` and the screens under `raw/` cannot be regenerated, so back them up, and `raw/backgrounds/` too, which is kept by hand; `raw/art/` can be regenerated.
 
 ## Village Map Geometry
 
@@ -198,7 +216,7 @@ The model tells which unit a battle card shows, for both villages: one class per
 
 ### The data
 
-Training reads `art/icons/` (the synthetic cards) and `exams/battle_cards/` (the real cards: the test set, and the battlefield behind the synthetic ones); see [Data Format](#data-format). Training needs only `art/icons/`; without `exams/battle_cards/` the model is tested on synthetic cards, and without `exams/battle_cards/frames/` synthetic backgrounds are noise.
+Training reads `raw/art/icons/` (the synthetic cards) and `raw/screens/20261130_scout_farming/` (the battlefield behind them), and tests on `eval/battle_cards/` (the real cards); see [Data Format](#data-format). Training needs only `raw/art/icons/`; without `eval/battle_cards/` the model is tested on synthetic cards, and without the screens synthetic backgrounds are noise. Nothing under `eval/` is ever a background.
 
 ### Train
 
@@ -235,12 +253,12 @@ The ONNX model takes card crops (the card's centre plus or minus 56 px, y 735 to
 
 The detector takes a whole screen and returns a box around every unit picture on it, each with its unit (the classifier's classes and label map) and a score, wherever the game draws the picture and at whatever size: the battle card row, the army editor's cards and tiles, the saved armies, the donation window, chat requests. Nothing has to cut the pictures out first. It is a single-stage, anchor-free network: a ResNet18 feature pyramid predicts, on a grid of 8 x 8 px cells, how likely each cell is a picture's centre, the box around it and the unit.
 
-It trains only on synthetic screens. Six in ten are battle screens with a row of 1 to 14 synthetic cards laid out the way the game lays them out (cards 120 to 127 px apart, a wider gap between troops, clan castle troops, siege machine, heroes and spells, a card cut off where the row scrolls past the edge, empty slots after the last card). The rest are menus: windows and panels with grids or overlapping rows of unit tiles 44 to 200 px wide, carrying the marks those screens add (a count, a level badge, an info button, a housing-space or cost band), some greyed out or faded, beside decoy tiles and small badges with no unit in them, which stand in for hero equipment and pets and are never boxed. The battlefield behind both comes from `screens/scout/day/`.
+It trains only on synthetic screens. Six in ten are battle screens with a row of 1 to 14 synthetic cards laid out the way the game lays them out (cards 120 to 127 px apart, a wider gap between troops, clan castle troops, siege machine, heroes and spells, a card cut off where the row scrolls past the edge, empty slots after the last card). The rest are menus: windows and panels with grids or overlapping rows of unit tiles 44 to 200 px wide, carrying the marks those screens add (a count, a level badge, an info button, a housing-space or cost band), some greyed out or faded, beside decoy tiles and small badges with no unit in them, which stand in for hero equipment and pets and are never boxed. The battlefield behind both comes from `raw/screens/20261130_scout_farming/`.
 
-It is tested on real screens it never trains on: the 77 labelled battle screens in `exams/battle_cards/frames/`, the gate it must keep passing, and the screens in `exams/menus/`, each box tagged with its picture's style, so the report gives every style its own numbers.
+It is tested on real screens it never trains on: the 77 labelled battle screens in `eval/battle_cards/frames/`, the gate it must keep passing, and the screens in `eval/menus/`, each box tagged with its picture's style, so the report gives every style its own numbers.
 
 ```text
-data/coc/exams/menus/
+data/coc/eval/menus/
 ├── labels.json   each screen: its file, kind of screen, village, and boxes (box in pixels, English unit name or null for a box nobody is charged for, style)
 └── frames/       the screens
 ```
@@ -282,12 +300,12 @@ The label map's `input` and `output` sections repeat these numbers.
 
 The same network also finds the home village's buildings, each with its level: one class per look in the buildings manifest (every `kind: building`, `world: day` `class_id`, 487 for game version 19.32.4), which covers the levels in its `levels`, after the 144 unit classes. Walls, traps, obstacles, decorations and the builder base's buildings are not classes.
 
-No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `art/buildings/`:
+No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `raw/art/buildings/`:
 
-- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `screens/backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. A base has a level, and holds about as many of each building type as real bases do (one Town Hall, up to six Gold Mines, rarely a Hidden Tesla, since a scouted village hides them), each at its type's class nearest that level, some bases at any level; its walls follow the level too. Three bases in four are packed the way players build them: a square sized to hold their buildings as densely as real bases do, walls around and across it, the buildings inside, gravestones between them, and what finds no room outside the walls. The rest spread their buildings over the 44-tile square or toward its middle, with wall runs and rings. Variants are random (turret directions, fills, alternate modes), some buildings stand on a darker footprint patch, obstacles lie mostly in the outer strip and decorations anywhere, none of them boxed. No traps: an opponent's are hidden. The ground within one tile of a building, where a battle forbids deploying, is darkened, often as a checkerboard of its tiles, inside a thin red line, and a Clan Castle mostly carries a clan badge with a level and the clan's name in large outlined letters.
-- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from at most 48 of the real day screens in `screens/scout/day/` and `exams/battle_cards/frames/` (whatever stays the same across them; the building exams' screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, `screens/scout/day/` is free for testing.
+- **The village.** The manifest's `ground` pictures (and now and then the layout editor's floor from `raw/backgrounds/`), colour-shifted to stand in for other sceneries, at a random 24 to 30 px per tile with the map's centre anywhere near the screen's. A base has a level, and holds about as many of each building type as real bases do (one Town Hall, up to six Gold Mines, rarely a Hidden Tesla, since a scouted village hides them), each at its type's class nearest that level, some bases at any level; its walls follow the level too. Three bases in four are packed the way players build them: a square sized to hold their buildings as densely as real bases do, walls around and across it, the buildings inside, gravestones between them, and what finds no room outside the walls. The rest spread their buildings over the 44-tile square or toward its middle, with wall runs and rings. Variants are random (turret directions, fills, alternate modes), some buildings stand on a darker footprint patch, obstacles lie mostly in the outer strip and decorations anywhere, none of them boxed. No traps: an opponent's are hidden. The ground within one tile of a building, where a battle forbids deploying, is darkened, often as a checkerboard of its tiles, inside a thin red line, and a Clan Castle mostly carries a clan badge with a level and the clan's name in large outlined letters.
+- **The screen.** Day battle screens lay the HUD every real battle and scout screen shares over the village, cut from at most 48 of the real day screens in `raw/screens/` (whatever stays the same across them; the building test screens are left out), write a random name and loot, and add the card row as the unit detector does. A building the HUD or card row covers is boxed by what shows, and one mostly covered is a box nobody is charged for. Menu and builder base screens stand on a village with no buildings, so no unboxed building ever reaches the network; with no real screen lending its battlefield any more, the screens under `raw/screens/` are free for testing.
 
-It is tested on the unit exams as before, each screen charged only for unit pictures, and on `exams/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
+It is tested on the unit test screens as before, each screen charged only for unit pictures, and on `eval/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
 ```bash
 uv run --no-sync train experiment=village
@@ -296,11 +314,12 @@ uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and keep the checkpoint with the best `val/right` over `pseudo/scout-v1/val/`, the share of its labelled buildings found right at the score threshold, charged for buildings only. `village_v2b` adds `pseudo/scout-v1/train/` as `real_share` (0.3) of every batch; the two differ in nothing else. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. No folder under `exams/` is read, and neither runs the test step: the exams are scored with `evaluate` as above.
+`experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and keep the checkpoint with the best `val/right` over the dataset version's `val_lists`, the share of its labelled buildings found right at the score threshold, charged for buildings only. The data comes from `configs/data/dataset/<version>.yaml` (see [Dataset versions](#dataset-versions)): `village_v2b` is `village_v2a` on `v2b`, which adds the 450 labelled real screens of `train.txt` as `real_share` (0.3) of every batch. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. Nothing under `eval/` is read, and neither runs the test step: the test set is scored with `evaluate` as above.
 
 ```bash
-uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # dataset v2b
+uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
 ```
 
 The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 631 logits per row. The label map lists the units, then the buildings: a building's entry has `kind: building`, its `class_id`, `levels` and `footprint`. Every building class is a `day` class, so on a builder base screen none can win.
@@ -309,7 +328,7 @@ The input and decoding are the unit detector's, with 300 rows instead of 100 (a 
 
 The whole path runs from this repository and `data/coc/` alone. Every step reads only `data/coc/` and the checkpoint path it is given, and writes its run under `logs/<task>/runs/<date>_<time>/` (`paths.log_dir`).
 
-1. **Supply `data/coc/`.** It is git-ignored, so each machine fills it: `art/icons/<game version>/`, `art/buildings/<game version>/` and `screens/scout/day/` come from `ai_coc dataset icons`, `ai_coc dataset buildings` and `ai_coc dataset scout` (see [Where it comes from](#where-it-comes-from)); `exams/` and `screens/backgrounds/` are kept by hand and cannot be regenerated. Point `paths.coc_data_dir` at it if it lives elsewhere.
+1. **Supply `data/coc/`.** It is git-ignored, so each machine fills it: `raw/art/icons/<game version>/`, `raw/art/buildings/<game version>/` and a dated folder of `raw/screens/` per scout batch come from `ai_coc dataset icons`, `ai_coc dataset buildings` and `ai_coc dataset scout` (see [Where it comes from](#where-it-comes-from)); `eval/` and `raw/backgrounds/` are kept by hand and cannot be regenerated. Point `paths.coc_data_dir` at it if it lives elsewhere.
 
 2. **Install** with the GPU and ONNX extras:
 
@@ -317,25 +336,25 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
     uv sync --extra cu132 --extra onnx --all-groups
     ```
 
-3. **Draw a synthetic set** into `synthetic/<name>/`:
+3. **Draw a synthetic set** into `synthetic/<YYYYMMDD>_<name>_<count>/`:
 
     ```bash
-    uv run --no-sync synthesize name=village-a count=20000
+    uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **Label real screens with a checkpoint** into `pseudo/<name>/train/` and `pseudo/<name>/val/`: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also exams are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains.
+4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for; screens that are also test screens are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains.
 
     ```bash
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
     ```
 
-5. **Train** `village_v2a` (synthetic screens only) or `village_v2b` (plus the labelled real screens). Each runs its 8 epochs and writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on `pseudo/scout-v1/val/`, and `checkpoints/last.ckpt`. The validation labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on `val/right` and buildings it missed count for nothing there; only the exams show them:
+5. **Name the data** in `configs/data/dataset/<version>.yaml` (the synthetic sets, the train lists and the val lists), as `v2b.yaml` does, and **train** `village_v2a` or `village_v2b` on it. Each runs its 8 epochs and writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on the version's val lists, and `checkpoints/last.ckpt`. The validation labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on `val/right` and buildings it missed count for nothing there; only the test set shows them:
 
     ```bash
-    uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt
+    uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
     ```
 
-6. **Score the exams** (`exams/battle_cards/`, `exams/menus/`, `exams/villages/`), which no earlier step reads. The run writes `detect_report.json` (counts at `model.score_threshold`, 0.7, per class, per footprint and by building type) and `detect_review.png`; `model.score_threshold=0.3` counts at 0.3 instead:
+6. **Score the test set** (`eval/battle_cards/`, `eval/menus/`, `eval/villages/`), which no earlier step reads. The run writes `detect_report.json` (counts at `model.score_threshold`, 0.7, per class, per footprint and by building type) and `detect_review.png`; `model.score_threshold=0.3` counts at 0.3 instead:
 
     ```bash
     uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt

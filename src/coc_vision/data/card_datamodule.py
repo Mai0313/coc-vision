@@ -10,8 +10,8 @@ from torch.utils.data import Dataset, DataLoader
 
 from coc_vision.data.components.synth import CARD_H, CARD_W, SynthConfig
 from coc_vision.data.components.units import Unit, load_units
+from coc_vision.data.components.eval_guard import refuse_eval
 from coc_vision.data.components.card_datasets import RealCards, SyntheticCards
-
 
 
 class CardDataModule(LightningDataModule):
@@ -34,6 +34,10 @@ class CardDataModule(LightningDataModule):
         pin_memory: Whether to pin memory in data loaders.
         synth: Overrides of the renderer's probabilities (`SynthConfig` fields).
         seed: Seed of the fixed validation set.
+        eval_dir: The test set's folder, which `backgrounds_dir` may not lie in.
+
+    Raises:
+        ValueError: If `backgrounds_dir` lies inside `eval_dir`.
     """
 
     def __init__(
@@ -52,6 +56,7 @@ class CardDataModule(LightningDataModule):
         pin_memory: bool = False,
         synth: dict[str, Any] | None = None,
         seed: int = 0,
+        eval_dir: str | None = None,
     ) -> None:
         super().__init__()
         # Plain types before they are saved: a checkpoint holding OmegaConf containers does not
@@ -67,6 +72,7 @@ class CardDataModule(LightningDataModule):
         self.icons_dir = Path(icons_dir)
         self.cards_dir = Path(cards_dir) if cards_dir else None
         self.backgrounds_dir = Path(backgrounds_dir) if backgrounds_dir else None
+        refuse_eval(eval_dir, [self.backgrounds_dir])
         self.background_box = background_box
         self.max_backgrounds = max_backgrounds
         self.fonts = fonts

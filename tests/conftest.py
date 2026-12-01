@@ -260,7 +260,7 @@ def _fake_icon(size: tuple[int, int], seed: int) -> Image.Image:
 def coc_data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Create a stand-in for the card data folder: icons with a manifest, and labelled cards."""
     root = tmp_path_factory.mktemp("coc_data")
-    icons_dir = root / "art" / "icons" / "19.32.4"
+    icons_dir = root / "raw" / "art" / "icons" / "19.32.4"
     manifest = []
     for i, (world, kind, name, en, ability, data_id, size) in enumerate(_FAKE_UNITS):
         file = f"{world}/{kind}/{name.replace(' ', '_')}{'_ability' if ability else ''}.png"
@@ -281,7 +281,7 @@ def coc_data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
         json.dumps({"game_version": "19.32.4", "icons": manifest}), encoding="utf-8"
     )
 
-    cards_dir = root / "exams" / "battle_cards"
+    cards_dir = root / "eval" / "battle_cards"
     (cards_dir / "cards").mkdir(parents=True)
     (cards_dir / "frames").mkdir()
     Image.new("RGB", (400, 300), (40, 90, 40)).save(cards_dir / "frames" / "frame.png")
@@ -318,11 +318,11 @@ def coc_screens_dir(tmp_path_factory: pytest.TempPathFactory, coc_data_dir: Path
     It holds the stand-in icons, a day battle screen with three cards (the third of a unit no class knows) and a night one with two, cards 121 px apart from centre 200, one more card with no label, and a labelled menu screen with an Archer tile, a tile of a unit no class knows and a box with no unit.
     """
     root = tmp_path_factory.mktemp("coc_screens")
-    shutil.copytree(coc_data_dir / "art" / "icons", root / "art" / "icons")
-    icons_dir = root / "art" / "icons" / "19.32.4"
+    shutil.copytree(coc_data_dir / "raw" / "art" / "icons", root / "raw" / "art" / "icons")
+    icons_dir = root / "raw" / "art" / "icons" / "19.32.4"
     manifest = json.loads((icons_dir / "manifest.json").read_text(encoding="utf-8"))["icons"]
     files = {(m["world"], m["en"]): m["file"] for m in manifest}
-    frames = root / "exams" / "battle_cards" / "frames"
+    frames = root / "eval" / "battle_cards" / "frames"
     frames.mkdir(parents=True)
     screens = {
         "screen-day": ("day", ["Archer", "Rage Spell", "Mystery"]),
@@ -355,17 +355,15 @@ def coc_screens_dir(tmp_path_factory: pytest.TempPathFactory, coc_data_dir: Path
         "centre": 956,
     })
     (frames / "worlds.tsv").write_text("screen-day\tday\nscreen-night\tnight\n", encoding="utf-8")
-    (root / "exams" / "battle_cards" / "cards.json").write_text(
+    (root / "eval" / "battle_cards" / "cards.json").write_text(
         json.dumps(records), encoding="utf-8"
     )
-    (root / "exams" / "battle_cards" / "truth.json").write_text(
-        json.dumps(truth), encoding="utf-8"
-    )
-    backgrounds = root / "screens" / "scout" / "day"
+    (root / "eval" / "battle_cards" / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
+    backgrounds = root / "raw" / "screens" / "20261130_scout_farming"
     backgrounds.mkdir(parents=True)
     noise = random.Random(7).randbytes(1600 * 900 * 3)  # noqa: S311
     Image.frombytes("RGB", (1600, 900), noise).save(backgrounds / "scout.png")
-    exams = root / "exams" / "menus" / "frames"
+    exams = root / "eval" / "menus" / "frames"
     exams.mkdir(parents=True)
     menu = Image.new("RGB", (800, 600), (100, 70, 50))
     tile = Image.open(icons_dir / files["day", "Archer"]).convert("RGBA").resize((100, 100))
@@ -377,7 +375,7 @@ def coc_screens_dir(tmp_path_factory: pytest.TempPathFactory, coc_data_dir: Path
         {"box": [500, 150, 520, 250], "unit": None, "style": "tile"},
     ]
     labels = {"screens": [{"file": "menu.png", "screen": "army", "world": "day", "boxes": boxes}]}
-    (root / "exams" / "menus" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    (root / "eval" / "menus" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
     return root
 
 
@@ -453,7 +451,7 @@ def coc_village_dir(tmp_path_factory: pytest.TempPathFactory, coc_screens_dir: P
     """
     root = tmp_path_factory.mktemp("coc_village")
     shutil.copytree(coc_screens_dir, root, dirs_exist_ok=True)
-    folder = root / "art" / "buildings" / "19.32.4"
+    folder = root / "raw" / "art" / "buildings" / "19.32.4"
     images = []
     for world, kind, name, class_id, levels, tiles, variants, colour in _FAKE_BUILDINGS:
         for variant in variants:
@@ -496,7 +494,7 @@ def coc_village_dir(tmp_path_factory: pytest.TempPathFactory, coc_screens_dir: P
         json.dumps({"game_version": "19.32.4", "tile_units": 56, "images": images}),
         encoding="utf-8",
     )
-    exams = root / "exams" / "villages" / "frames"
+    exams = root / "eval" / "villages" / "frames"
     exams.mkdir(parents=True)
     screen = Image.new("RGB", (1600, 900), (90, 150, 60))
     hall = _diamond(4, (60, 60, 220)).resize((104, 78))
@@ -509,5 +507,5 @@ def coc_village_dir(tmp_path_factory: pytest.TempPathFactory, coc_screens_dir: P
     labels = {
         "screens": [{"file": "village.png", "screen": "village", "world": "day", "boxes": boxes}]
     }
-    (root / "exams" / "villages" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    (root / "eval" / "villages" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
     return root

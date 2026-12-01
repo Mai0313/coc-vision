@@ -1,7 +1,7 @@
 # @package _global_
 
-# to label real scout screens with a checkpoint into data/coc/pseudo/<name>/:
-# uv run --no-sync pseudo_label ckpt_path=/path/to/ckpt.ckpt name=scout-v1
+# to label real scout screens with a checkpoint into data/coc/labels/<name>/:
+# uv run --no-sync pseudo_label ckpt_path=/path/to/ckpt.ckpt name=20261201_scout_pseudo-v1
 
 defaults:
   - _self_
@@ -16,19 +16,19 @@ defaults:
 task_name: "pseudo_label"
 
 ckpt_path: ???
-# the new folder's name under pseudo/; an existing folder is refused
+# the new folder's name under labels/, `<YYYYMMDD>_<source>_<labeler>`; an existing folder is refused
 name: ???
-out_dir: ${paths.coc_data_dir}/pseudo/${name}
-# a glob of day village screens; none of them may be an exam
-frames: ${paths.coc_data_dir}/screens/scout/day/*.png
-exams_dir: ${paths.coc_data_dir}/exams
+out_dir: ${paths.coc_data_dir}/labels/${name}
+# a glob of day village screens under the data folder; none of them may be a test screen
+frames: ${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png
+eval_dir: ${paths.coc_data_dir}/eval
 # a building detection at this final score or above is a label; one whose final or centre score reaches ignore_score is a box nobody is charged for
 keep_score: 0.7
 ignore_score: 0.3
 # regions of every 1600x900 screen nobody is charged for: the card row, which shows the scout's own army on every screen
 ignore_regions:
   - [0, 728, 1600, 900]
-# screens kept apart in val/ for choosing a checkpoint
+# screens kept apart in val.txt for choosing a checkpoint
 val_count: 50
 seed: 0
 batch_size: 8

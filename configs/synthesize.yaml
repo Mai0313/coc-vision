@@ -1,7 +1,7 @@
 # @package _global_
 
 # to write a synthetic screen set to data/coc/synthetic/<name>/ (stopped runs resume):
-# uv run --no-sync synthesize name=village-a count=2000
+# uv run --no-sync synthesize name=20261201_village_2k count=2000
 
 defaults:
   - _self_
@@ -14,7 +14,7 @@ defaults:
 
 task_name: "synthesize"
 
-# the set's folder name under synthetic/
+# the set's folder name under synthetic/, `<YYYYMMDD>_<name>_<count>`
 name: ???
 out_dir: ${paths.coc_data_dir}/synthetic/${name}
 # screens the set holds when done; a larger count on a finished set draws the rest

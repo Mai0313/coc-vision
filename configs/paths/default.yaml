@@ -17,6 +17,6 @@ output_dir: ${hydra:runtime.output_dir}
 # path to working directory
 work_dir: ${hydra:runtime.cwd}
 
-# path to the card data holding `art/icons/` and `exams/battle_cards/` (see README); kept out of git, overridable in
+# path to the game data holding `raw/`, `synthetic/`, `labels/` and `eval/` (see README); kept out of git, overridable in
 # `configs/local/default.yaml` or on the command line with `paths.coc_data_dir=...`
 coc_data_dir: ${paths.data_dir}/coc/

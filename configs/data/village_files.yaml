@@ -1,16 +1,17 @@
+defaults:
+  # the synthetic sets and lists of one dataset version, `configs/data/dataset/<version>.yaml`
+  - dataset: ???
+
 _target_: coc_vision.data.screen_file_datamodule.ScreenFileDataModule
-icons_dir: ${paths.coc_data_dir}/art/icons/19.32.4
-buildings_dir: ${paths.coc_data_dir}/art/buildings/19.32.4
-# synthetic sets written by `synthesize`, read as they are; nothing is drawn while training
-synthetic_dirs: ???
-# real scout screens labelled by `pseudo_label`: val/ chooses the checkpoint, train/ is trained on when given
-val_dir: ${paths.coc_data_dir}/pseudo/scout-v1/val
-real_dir: null
-# share of each training batch from real_dir, and the largest zoom of a real screen's random crop
+icons_dir: ${paths.coc_data_dir}/raw/art/icons/19.32.4
+buildings_dir: ${paths.coc_data_dir}/raw/art/buildings/19.32.4
+# real screens are listed by their path relative to this folder
+data_root: ${paths.coc_data_dir}
+# share of each training batch from the dataset's train lists, and the largest zoom of a real screen's random crop
 real_share: 0.3
 real_zoom: 1.25
-# no folder above may lie inside it: the exams are scored apart, with `evaluate data=village`
-exams_dir: ${paths.coc_data_dir}/exams
+# nothing under it may be trained on or validated on: the test set is scored apart, with `evaluate data=village`
+eval_dir: ${paths.coc_data_dir}/eval
 image_size: [576, 1024] # (height, width) of the network input
 batch_size: 32 # on one device: the batch mixing does not split across devices
 num_workers: 6 # each below normal priority

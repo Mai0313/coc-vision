@@ -1,7 +1,7 @@
 # @package _global_
 
-# to fine-tune the village detector from a checkpoint on a synthetic set read from files, choosing the checkpoint on real screens:
-# uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+# to fine-tune the village detector from a checkpoint on the files a dataset version names, choosing the checkpoint on its real screens:
+# uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
 
 defaults:
   - override /data: village_files

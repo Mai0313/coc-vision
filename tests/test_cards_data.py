@@ -23,7 +23,7 @@ from coc_vision.data.components.card_datasets import RealCards, SyntheticCards
 
 def test_load_units_groups_ability_icons_and_keeps_villages_apart(coc_data_dir: Path) -> None:
     """A hero and its ability icon are one class; a name shared across villages is two."""
-    units = load_units(coc_data_dir / "art" / "icons" / "19.32.4")
+    units = load_units(coc_data_dir / "raw" / "art" / "icons" / "19.32.4")
     keys = [u.key for u in units]
     assert len(units) == 10
     assert [u.index for u in units] == list(range(10))
@@ -82,7 +82,7 @@ def _always() -> SynthConfig:
 
 def test_renderer_draws_card_sized_rgb_for_every_kind(coc_data_dir: Path) -> None:
     """Every unit renders to the real crops' size, with all overlays and with none."""
-    icons_dir = coc_data_dir / "art" / "icons" / "19.32.4"
+    icons_dir = coc_data_dir / "raw" / "art" / "icons" / "19.32.4"
     units = load_units(icons_dir)
     icons = [Image.open(icons_dir / f) for u in units for f in u.icons]
     background = Image.new("RGB", (300, 200), (30, 80, 30))
@@ -97,7 +97,7 @@ def test_renderer_draws_card_sized_rgb_for_every_kind(coc_data_dir: Path) -> Non
 
 def test_renderer_is_deterministic_for_a_seed(coc_data_dir: Path) -> None:
     """The same seed draws the same card."""
-    icons_dir = coc_data_dir / "art" / "icons" / "19.32.4"
+    icons_dir = coc_data_dir / "raw" / "art" / "icons" / "19.32.4"
     icon = Image.open(next(icons_dir.rglob("*.png")))
     renderer = CardRenderer([icon])
     first = renderer.render(icon, "troops", "day", "Archer", np.random.default_rng(7))
@@ -116,7 +116,7 @@ def test_degrade_keeps_size() -> None:
 
 def test_synthetic_cards_cycle_through_units(coc_data_dir: Path) -> None:
     """Sample i shows unit i modulo the class count, as a [0, 1] tensor of the asked size."""
-    icons_dir = coc_data_dir / "art" / "icons" / "19.32.4"
+    icons_dir = coc_data_dir / "raw" / "art" / "icons" / "19.32.4"
     units = load_units(icons_dir)
     data = SyntheticCards(units, icons_dir, length=12, image_size=(64, 48))
     assert len(data) == 12
@@ -130,7 +130,7 @@ def test_synthetic_cards_cycle_through_units(coc_data_dir: Path) -> None:
 
 def test_synthetic_cards_with_seed_repeat(coc_data_dir: Path) -> None:
     """A seeded set returns the same picture for the same index (a fixed validation set)."""
-    icons_dir = coc_data_dir / "art" / "icons" / "19.32.4"
+    icons_dir = coc_data_dir / "raw" / "art" / "icons" / "19.32.4"
     units = load_units(icons_dir)
     data = SyntheticCards(units, icons_dir, length=4, image_size=(64, 48), seed=3)
     assert torch.equal(data[2][0], data[2][0])
@@ -138,8 +138,8 @@ def test_synthetic_cards_with_seed_repeat(coc_data_dir: Path) -> None:
 
 def test_real_cards_skip_unknown_and_unlabelled(coc_data_dir: Path) -> None:
     """Cards whose label names no unit, or that have no label, are left out."""
-    units = load_units(coc_data_dir / "art" / "icons" / "19.32.4")
-    cards = RealCards(coc_data_dir / "exams" / "battle_cards", units, image_size=(64, 48))
+    units = load_units(coc_data_dir / "raw" / "art" / "icons" / "19.32.4")
+    cards = RealCards(coc_data_dir / "eval" / "battle_cards", units, image_size=(64, 48))
     assert len(cards) == 11
     assert cards.unknown == ["frame-a1_11"]
     x, y, world = cards[9]
@@ -151,9 +151,9 @@ def test_real_cards_skip_unknown_and_unlabelled(coc_data_dir: Path) -> None:
 def test_datamodule_builds_sets_and_label_map(coc_data_dir: Path) -> None:
     """Train and validation are synthetic, test is the real cards, and the label map is complete."""
     dm = CardDataModule(
-        icons_dir=str(coc_data_dir / "art" / "icons" / "19.32.4"),
-        cards_dir=str(coc_data_dir / "exams" / "battle_cards"),
-        backgrounds_dir=str(coc_data_dir / "exams" / "battle_cards" / "frames"),
+        icons_dir=str(coc_data_dir / "raw" / "art" / "icons" / "19.32.4"),
+        cards_dir=str(coc_data_dir / "eval" / "battle_cards"),
+        backgrounds_dir=str(coc_data_dir / "eval" / "battle_cards" / "frames"),
         background_box=(0, 0, 200, 150),
         image_size=(64, 48),
         train_size=16,
@@ -180,7 +180,7 @@ def test_datamodule_builds_sets_and_label_map(coc_data_dir: Path) -> None:
 def test_datamodule_saves_plain_hyperparameters(coc_data_dir: Path) -> None:
     """Hydra containers become plain types, so a checkpoint loads with `weights_only=True`."""
     dm = CardDataModule(
-        icons_dir=str(coc_data_dir / "art" / "icons" / "19.32.4"),
+        icons_dir=str(coc_data_dir / "raw" / "art" / "icons" / "19.32.4"),
         background_box=OmegaConf.create([0, 0, 10, 10]),
         fonts=OmegaConf.create(["no-such-font.ttf"]),
         image_size=OmegaConf.create([32, 24]),
@@ -198,7 +198,7 @@ def test_datamodule_saves_plain_hyperparameters(coc_data_dir: Path) -> None:
 def test_datamodule_tests_on_synthetic_cards_without_real_ones(coc_data_dir: Path) -> None:
     """Without real cards, testing and prediction fall back to the synthetic validation set."""
     dm = CardDataModule(
-        icons_dir=str(coc_data_dir / "art" / "icons" / "19.32.4"), image_size=(32, 24)
+        icons_dir=str(coc_data_dir / "raw" / "art" / "icons" / "19.32.4"), image_size=(32, 24)
     )
     dm.setup()
     assert dm.data_test is dm.data_val
@@ -206,6 +206,16 @@ def test_datamodule_tests_on_synthetic_cards_without_real_ones(coc_data_dir: Pat
 
 def test_datamodule_requires_setup(coc_data_dir: Path) -> None:
     """Asking for a loader before `setup()` is an error."""
-    dm = CardDataModule(icons_dir=str(coc_data_dir / "art" / "icons" / "19.32.4"))
+    dm = CardDataModule(icons_dir=str(coc_data_dir / "raw" / "art" / "icons" / "19.32.4"))
     with pytest.raises(RuntimeError, match="setup"):
         dm.train_dataloader()
+
+
+def test_datamodule_refuses_backgrounds_inside_eval(coc_data_dir: Path) -> None:
+    """The test set never lends its screens as backgrounds."""
+    with pytest.raises(ValueError, match="source"):
+        CardDataModule(
+            icons_dir=str(coc_data_dir / "raw" / "art" / "icons" / "19.32.4"),
+            backgrounds_dir=str(coc_data_dir / "eval" / "battle_cards" / "frames"),
+            eval_dir=str(coc_data_dir / "eval"),
+        )

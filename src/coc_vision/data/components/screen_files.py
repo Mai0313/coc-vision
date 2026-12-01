@@ -1,4 +1,4 @@
-"""Labelled screens read from folders, for training that reads only files: synthetic sets written by `synthesize` and real screens labelled by `pseudo_label`."""
+"""Labelled screens read from files, for training that reads only files: synthetic sets written by `synthesize` and real screens labelled by `pseudo_label`."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from torch.utils.data import Dataset, Sampler
 from torchvision.transforms import v2
 
 from coc_vision.data.components.synth import degrade
+from coc_vision.data.components.eval_guard import refuse_eval
 from coc_vision.data.components.card_datasets import WORLDS, to_tensor
 from coc_vision.data.components.unit_icon_datasets import _target
 
@@ -26,58 +27,73 @@ _MIN_KEPT = 0.5
 
 
 class ScreenFiles(Dataset["Sample"]):
-    """Every screen a folder's `labels.json` lists, in the format of `exams/*/labels.json`.
+    """Every screen a `labels.json` lists, or only those a list names, in the format of `eval/*/labels.json`.
 
     A box names its class by `key` in the label map, or else by its screen's `world` and its `unit` (a unit's English name or a building's class id). A box with neither (`unit` null) is one no prediction is charged for and no training teaches either way, label -1. Boxes are in the pixels of the file they belong to, whatever its size.
 
     Args:
-        folder: Directory holding `labels.json` and `frames/`.
+        labels: The `labels.json` file.
+        frames: The folder each screen's `file` is relative to.
         classes: The label map's classes, in order.
         image_size: Output `(height, width)`.
         augment: Whether to degrade (blur, noise, compression) and colour-jitter each screen.
         zoom: Largest zoom of a random crop, which keeps the screen's shape; 1 crops nothing.
         scope: The classes the labels cover (`units` or `buildings`), or `None` for both; scoring charges a screen only for those.
+        only: A text file naming one screen's `file` per line, or `None` for every screen `labels` lists.
+        eval_dir: The test set's folder, which no screen may lie in, or `None` for no check.
 
     Raises:
-        KeyError: If a box names a key the label map lacks.
+        KeyError: If a box names a key the label map lacks, or `only` names a screen `labels` lacks.
+        ValueError: If a screen lies inside `eval_dir`.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
         self,
-        folder: str | Path,
+        labels: str | Path,
+        frames: str | Path,
         classes: Sequence[dict[str, Any]],
         image_size: Sequence[int],
         augment: bool = False,
         zoom: float = 1.0,
         scope: str | None = None,
+        only: str | Path | None = None,
+        eval_dir: str | Path | None = None,
     ) -> None:
-        self.root = Path(folder)
+        self.root = Path(frames)
         self.image_size = (int(image_size[0]), int(image_size[1]))
         self.augment = augment
         self.zoom = float(zoom)
         self.scope = scope
         by_key = {c["key"]: i for i, c in enumerate(classes)}
         by_name = {(c["world"], c.get("class_id") or c["en"]): i for i, c in enumerate(classes)}
-        listing = json.loads((self.root / "labels.json").read_text(encoding="utf-8"))
+        listing = json.loads(Path(labels).read_text(encoding="utf-8"))["screens"]
+        if only is not None:
+            by_file = {s["file"]: s for s in listing}
+            names = [n for n in Path(only).read_text(encoding="utf-8").splitlines() if n.strip()]
+            if missing := [n for n in names if n not in by_file]:
+                msg = f"{only} names screens {labels} does not list: {missing[:3]}"
+                raise KeyError(msg)
+            listing = [by_file[n] for n in names]
         self.items: list[dict[str, Any]] = []
-        for screen in listing["screens"]:
-            labels = []
+        for screen in listing:
+            box_labels = []
             for b in screen["boxes"]:
                 if b.get("key") is not None:
                     if b["key"] not in by_key:
-                        msg = f"{self.root}: {b['key']} is not in the label map."
+                        msg = f"{labels}: {b['key']} is not in the label map."
                         raise KeyError(msg)
-                    labels.append(by_key[b["key"]])
+                    box_labels.append(by_key[b["key"]])
                 else:
-                    labels.append(by_name.get((screen["world"], b["unit"]), -1))
+                    box_labels.append(by_name.get((screen["world"], b["unit"]), -1))
             self.items.append({
-                "path": self.root / "frames" / screen["file"],
+                "path": self.root / screen["file"],
                 "boxes": np.asarray([b["box"] for b in screen["boxes"]], np.float32).reshape(-1, 4),
-                "labels": np.asarray(labels, np.int64),
+                "labels": np.asarray(box_labels, np.int64),
                 "world": screen["world"],
                 "screen": screen["screen"],
                 "styles": [b["style"] for b in screen["boxes"]],
             })
+        refuse_eval(eval_dir, {item["path"].parent for item in self.items})
         self._rng: np.random.Generator | None = None
         self._jitter = v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.25)
 

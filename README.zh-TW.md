@@ -39,26 +39,27 @@ PyTorch wheel 透過互斥的 extra（`cu132` 與 `cpu`）選擇，請依您的�
 
 ## 資料格式
 
-模型訓練與測試用的一切都放在同一個資料夾 `data/coc/`，這個倉庫不讀它以外的任何路徑。這個資料夾（見下）加上匯出的模型（ONNX 檔與其標籤檔）就是與遊戲工具之間的全部介面：產生端把資料夾填好，訓練好的模型再以 ONNX 交回去。[Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 是這個格式的一個產生端；任何能寫出相同資料夾與 manifest 的工具都可以。這些資料是遊戲本身的美術與畫面，所以 `data/` 底下的東西絕不提交。
+模型訓練與測試用的一切都放在同一個資料夾 `data/coc/`，這個倉庫不讀它以外的任何路徑。這個資料夾（見下）加上匯出的模型（ONNX 檔與其標籤檔）就是與遊戲工具之間的全部介面：產生端把資料夾填好，訓練好的模型再以 ONNX 交回去。[Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 是這個格式的一個產生端；任何寫出同樣資料夾與 manifest 的東西都行。這些資料是遊戲本身的美術與畫面，所以 `data/` 底下的任何東西都不會被提交。
 
 ```text
 data/coc/
-├── art/                    來自遊戲本身的檔案，可重新產生
-│   ├── icons/<遊戲版本>/       卡片圖，每個單位一張透明 PNG
-│   └── buildings/<遊戲版本>/   每棟建築、城牆、陷阱、障礙物與裝飾在村莊地圖上的圖
-├── screens/                真實畫面，未標註
-│   ├── scout/day/          其他玩家主村莊的真實畫面
-│   └── backgrounds/        空村莊畫面
-├── synthetic/              本 repo 畫出的合成畫面，可重新產生
-│   └── <名稱>/             一組合成畫面
-├── pseudo/<name>/          由 checkpoint 標註的真實畫面，供訓練用
-└── exams/                  有標註的真實畫面，無法取代
-    ├── battle_cards/       真實戰鬥卡片與其標註
-    ├── menus/              測試偵測器用的標註畫面
-    └── villages/           測試建築類別用的標註村莊畫面
+├── raw/                                     遊戲給的原始資料，不編輯
+│   ├── art/
+│   │   ├── icons/<遊戲版本>/                卡片圖，每個單位一張透明 PNG
+│   │   └── buildings/<遊戲版本>/            每棟建築、城牆、陷阱、障礙物與裝飾在村莊地圖上的圖
+│   ├── screens/<YYYYMMDD>_<來源>_<內容>/    一批真實畫面，未標註
+│   └── backgrounds/                         空村莊畫面
+├── synthetic/<YYYYMMDD>_<名稱>_<數量>/      一組合成畫面，由本 repo 畫出
+├── labels/<YYYYMMDD>_<來源>_<標註者>/       raw 畫面的標註，以及訓練與驗證清單
+└── eval/                                    測試集，凍結不動
+    ├── battle_cards/                        真實戰鬥卡片與其標註
+    ├── menus/                               測試偵測器用的標註畫面
+    └── villages/                            測試建築類別用的標註村莊畫面
 ```
 
-依資料來源分成五組。`art/` 切自遊戲本身的檔案，可以隨時重新產生。`screens/` 是沒人標註過的真實畫面。`exams/` 是有標註的真實畫面，由人工或 agent 標註，無法重新產生，請自行備份。`synthetic/` 放本 repo 用 `art/` 與 `screens/` 畫出的合成畫面組，每組都記下怎麼重畫一次。`pseudo/` 是用訓練好的 checkpoint 標註 `screens/` 裡的畫面，可由兩者重新產生。
+依資料的命運分成四個資料夾。`raw/` 是遊戲給的原始資料：美術切自遊戲本身的檔案，可以重新產生；畫面無法重新取得，請自行備份。`synthetic/` 放本 repo 用 `raw/` 畫出的合成畫面組，每組都記下怎麼重畫一次，所以可以重畫。`labels/` 放用訓練好的 checkpoint 對 `raw/screens/` 做的標註，以及把它們分成訓練與驗證畫面的清單，不複製任何圖片。`eval/` 是測試集：有標註的真實畫面，由人工或 agent 標註。它從不用來訓練或選 checkpoint，無法重新產生，只在明確決定時才會變動，請自行備份。
+
+`raw/screens/`、`synthetic/` 與 `labels/` 底下的資料夾命名為 `<YYYYMMDD>_<來源>_<內容>`：建立的日期、從哪來（`scout`、`village`）、內容是什麼（`farming`、`armies`、`pseudo-v1`、`20k`）。資料集版本一旦指名某個資料夾，裡面就不再變動：新資料是新資料夾加一個新的資料集檔案（見[資料集版本](#%E8%B3%87%E6%96%99%E9%9B%86%E7%89%88%E6%9C%AC)）。
 
 `paths.coc_data_dir` 可以整個搬走。每台機器在 `configs/local/default.yaml`（git 會忽略）設定一次，或單次執行傳入：
 
@@ -68,116 +69,133 @@ paths:
   coc_data_dir: D:/coc-data
 ```
 
-每個 manifest 裡的圖片路徑都相對於該 manifest 所在的資料夾。`world` 是 `day`（主村莊）或 `night`（建築大師基地）。資料設定檔把 `icons_dir` 指向版本資料夾（`art/icons/19.32.4`）；遊戲更新後重新產生資料夾，並改掉該版本。
+每個 manifest 裡的圖片路徑都相對於該 manifest 所在的資料夾。`world` 是 `day`（主村莊）或 `night`（建築大師基地）。資料設定檔把 `icons_dir` 指向版本資料夾（`raw/art/icons/19.32.4`）；遊戲更新後重新產生資料夾，並改掉該版本。
 
-### `art/icons/<遊戲版本>/`
+### `raw/art/icons/<遊戲版本>/`
 
 ```text
-art/icons/19.32.4/
+raw/art/icons/19.32.4/
 ├── manifest.json
-├── overview.png      所有圖示放在同一張總覽圖
+├── overview.png      所有圖示拼在一張圖上
 ├── day/{troops,super_troops,spells,siege_machines,heroes,event}/<Name>.png
 └── night/{troops,heroes}/<Name>.png
 ```
 
-`manifest.json` 含 `game_version` 與 `icons`，每張圖一筆（19.32.4 共 152 筆）：`file`、`world`、`kind`（`troops`、`super_troops`、`spells`、`siege_machines`、`heroes` 或 `event`）、`ability`（英雄技能圖示為 true，與其英雄同一類）、`name`、`en` 與 `zh`（取自遊戲資料表的名稱）、`data_id` 與 `export`（遊戲自己對這張圖的名稱）。類別就是單位，英雄與其技能圖示算同一類，共 144 類。
+`manifest.json` 有 `game_version` 與 `icons`，每張圖一筆（19.32.4 共 152 筆）：`file`、`world`、`kind`（`troops`、`super_troops`、`spells`、`siege_machines`、`heroes` 或 `event`）、`ability`（英雄的技能圖示為 true，與其英雄共用一個類別）、`name`、`en` 與 `zh`（遊戲資料表裡的名稱）、`data_id` 與 `export`（遊戲自己給這張圖的名稱）。類別就是單位，英雄與其技能圖示算一個：共 144 個。
 
-### `art/buildings/<遊戲版本>/`
+### `raw/art/buildings/<遊戲版本>/`
 
 ```text
-art/buildings/19.32.4/
+raw/art/buildings/19.32.4/
 ├── manifest.json
-├── overview.png      每個類別各一張
+├── overview.png      每個類別一張圖
 └── day|night/<kind>/<Name>/<class_id>__<variant>.png
 ```
 
-每棟建築在村莊地圖上的樣子，透明 PNG，以遊戲自己的比例繪出（19.32.4 共 4,897 張）。`manifest.json` 含 `game_version`、`tile_units`（地圖一格涵蓋多少個圖片像素：56）與 `images`，每張圖一筆：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最後一種是村莊的草地與地面，屬於背景）、`name`、`en`、`zh`（遊戲沒有命名時為 null）、`data_id`（同樣可能為 null）、`class_id`、`levels`（外觀相同的第一級與最後一級）、`variant`、`footprint`（`[寬, 高]`，單位是格，`decoration` 與 `ground` 為 null）、`anchor`（`[x, y]`，圖片中其佔地後角所在的像素，見[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)）與 `export`。
+每棟建築在村莊地圖上畫出的透明 PNG，採遊戲自己的比例（19.32.4 共 4,897 張）。`manifest.json` 有 `game_version`、`tile_units`（一格地圖佔多少圖片像素：56）與 `images`，每張圖一筆：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最後一種是村莊的草地與地板，屬於背景）、`name`、`en`、`zh`（遊戲沒命名時為 null）、`data_id`（同樣可為 null）、`class_id`、`levels`（外觀相同的第一與最後等級）、`variant`、`footprint`（以格數計的 `[寬, 高]`，`decoration` 與 `ground` 為 null）、`anchor`（`[x, y]`，圖片中其佔地後方角落所在的像素；見[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)）與 `export`。
 
-`variant` 為 `base` 表示一般圖。會瞄準的防禦建築有 `turret00` 到 `turret15`（16 個方向），有第二種模式的另有 `alt_base` 與 `alt_turret00` 到 `alt_turret15`；礦與倉庫有 `empty`、`half`、`full`；城牆零件是 `post`、`link1` 到 `link3` 與 `corner*`。[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)的合成村莊畫面就是用這個資料夾畫的。
+`variant` 為 `base` 表示一般圖片。會瞄準的防禦建築有 `turret00` 到 `turret15`（16 個方向），有第二種模式的另有 `alt_base` 與 `alt_turret00` 到 `alt_turret15`；礦場與儲存器有 `empty`、`half` 與 `full`；城牆件為 `post`、`link1` 到 `link3` 與 `corner*`。[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)的合成村莊畫面就是用這個資料夾畫的。
 
-### `exams/battle_cards/`
+### `raw/screens/<YYYYMMDD>_<來源>_<內容>/`
+
+對手主村莊的未標註 1600 x 900 PNG 畫面，一個檔案一張，每批 `ai_coc dataset scout` 蒐集的畫面一個資料夾。偵測器的合成畫面從這些資料夾借戰場與 HUD，`pseudo_label` 也標註它們。資料夾裡可以放一份記錄偵查時帶的軍隊的檔案：
+
+- `army.json`：整批都是同一支軍隊，`{"units": {名稱: 數量}, "siege": 名稱, "spells": {名稱: 數量}}`，用遊戲的英文名稱。
+- `armies.json`：整批輪流用好幾支軍隊，`{"heroes": [名稱], "armies": {"a1": {units, siege, spells}, ...}}`，軍隊標籤 `a1` 到 `a9` 就是每個檔名裡 `pseudo2-` 後面的那一段。
+
+目前的資料夾：
+
+| 資料夾                   | 畫面數 | 內容                                                                                                                                       |
+| ------------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `20261129_scout_tests`   | 18     | 最初的偵查測試（`scout-check`、`scout-floor`、`scout-move-check`、`leave-check`）                                                          |
+| `20261130_scout_farming` | 500    | 農場軍隊（Dragons Squad 3、Balloon Squad 6、Archer 1、Sky Wagon、Rage Spell 4、Freeze Spell 3），由 `labels/20261201_scout_pseudo-v1` 標註 |
+| `20261201_scout_farming` | 164    | 同一支農場軍隊                                                                                                                             |
+| `20261201_scout_armies`  | 1,337  | 九支軍隊 `a1` 到 `a9`，每支都帶四位英雄                                                                                                    |
+
+### `raw/backgrounds/`
+
+空主村莊的整張 1600 x 900 PNG 畫面：沒有建築、沒有軍隊。`empty-base-edit-as-left.png` 是畫著格線的佈局編輯器，也是下面 26.0 px 格寬的量測畫面；村莊偵測器把它的地板（編輯器按鈕之間、托盤上方）鋪在部分合成村莊底下，這裡的其他檔案都不讀。
+
+### `eval/battle_cards/`
 
 ```text
-exams/battle_cards/
+eval/battle_cards/
 ├── cards.json   [{card, frame, box, world, centre, ...}]
-├── truth.json   {卡片 id: 單位英文名稱}
-├── cards/       <卡片 id>.png，卡片切圖（112 x 153）
-└── frames/      <frame>.png，卡片所切自的 1600 x 900 戰鬥畫面
+├── truth.json   {卡片 id: 單位的英文名稱}
+├── cards/       <卡片 id>.png，卡片裁切圖（112 x 153）
+└── frames/      <frame>.png，卡片所取自的 1600 x 900 戰鬥畫面
 ```
 
-`box` 是戰鬥畫面像素中的 `[x1, y1, x2, y2]`，`centre` 是卡片的中心 x。這些畫面也當作合成卡片後面的戰場背景，同時是偵測器必須通過的測試。`frames/worlds.tsv` 是選用的，用來指定畫面屬於哪座村莊（不含副檔名的檔名、一個 tab、`day` 或 `night`）；沒列出的畫面視為 `day`。
+`box` 是戰鬥畫面像素中的 `[x1, y1, x2, y2]`，`centre` 是卡片中心的 x。這些畫面是偵測器必須通過的測試。選用的 `frames/worlds.tsv` 指定畫面的村莊（不含副檔名的檔名、一個 tab、`day` 或 `night`）；沒列出的畫面視為 `day`。
 
-### `screens/scout/day/`
-
-未標註的 1600 x 900 PNG，每個檔案是一個對手的主村莊畫面。偵測器的合成畫面借用其戰場區域。
-
-### `exams/menus/`
+### `eval/menus/`
 
 ```text
-exams/menus/
+eval/menus/
 ├── labels.json   {"screens": [{file, screen, world, boxes: [{box, unit, style}]}]}
-└── frames/       這些畫面
+└── frames/       畫面
 ```
 
-`screen` 是畫面種類（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是單位英文名稱，不計入成績的框為 null，`style` 是圖片的畫法。
+`screen` 是畫面種類（`army`、`donate` 等），`box` 是像素中的 `[x1, y1, x2, y2]`，`unit` 是單位的英文名稱，或 null 表示不計分的框，`style` 是圖片的畫法。
 
-### `exams/villages/`
+### `eval/villages/`
 
-版面與 `exams/menus/` 相同，是不同村莊的真實主村莊戰鬥或偵查畫面，每棟建築都框起來。`unit` 放建築在 buildings manifest 裡的 `class_id`（如 `Cannon_13`），藏得太深而不值得要求偵測器找到的建築為 null；`screen` 是 `village`，`style` 是佔地（`2x2`、`3x3` 或 `4x4`）。框涵蓋建築圖片露出的部分，被 HUD 或卡片列遮住的地方會被切掉。城牆、陷阱、障礙物與裝飾不框。
+與 `eval/menus/` 相同的格式，用於不同村莊的真實主村莊戰鬥或偵查畫面，每棟建築都框起來。`unit` 放建築在建築 manifest 裡的 `class_id`（如 `Cannon_13`），或 null 表示被遮得太多、不對偵測器計分的建築；`screen` 是 `village`，`style` 是佔地大小（`2x2`、`3x3` 或 `4x4`）。框涵蓋建築圖片露出的部分，被 HUD 或卡片列遮住處會被裁掉。城牆、陷阱、障礙物與裝飾不框。
 
-### `screens/backgrounds/`
-
-空的主村莊整張 1600 x 900 PNG 畫面：沒有建築，沒有軍隊。`empty-base-edit-as-left.png` 是畫著格線的佈局編輯畫面，下方的 26.0 px 格寬就是在這張上量的；村莊偵測器把它的地面（按鈕之間、托盤之上的部分）墊在部分合成村莊底下，這裡沒有其他檔案會被讀取。
-
-### `synthetic/<名稱>/`
+### `synthetic/<YYYYMMDD>_<名稱>_<數量>/`
 
 ```text
-synthetic/<名稱>/
-├── set.json      這組是怎麼畫的
-├── labels.json   每張畫面的框，格式同 exams/*/labels.json
-├── hud.png       蓋在主村莊戰鬥畫面上的 HUD
+synthetic/20261201_village_20k/
+├── set.json      這一組怎麼畫的
+├── labels.json   每張畫面的框，格式同 eval/*/labels.json
+├── hud.png       蓋在日間戰鬥畫面上的 HUD
 └── frames/       <index>.jpg，1024 x 576
 ```
 
-由 `synthesize` 一次寫出的一組合成畫面，種類與比例和[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)訓練時即時畫的一樣：村莊建築都框起來並帶卡片列的主村莊戰鬥畫面、選單畫面、建築大師基地畫面，建築涵蓋每個等級。畫面是乾淨的，尺寸就是網路的輸入大小，JPEG 品質為 `quality`（預設 92）：訓練時加的模糊、雜訊與壓縮不在裡面。
+由 `synthesize` 一次寫出的一組合成畫面，種類與比例與[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)訓練時即時畫的一致：框好建築的村莊上疊卡片列的日間戰鬥畫面、選單畫面與建築大師基地畫面，各等級的建築都有。畫面乾淨、為網路的輸入大小、以 `quality`（預設 92）存成 JPEG：訓練會加上的模糊、雜訊與壓縮不在裡面。
 
-`labels.json` 和 `exams/*/labels.json` 一樣列出 `screens`：`frames/` 下的 `file`、`screen`（`battle` 或 `menu`）、`world` 與 `boxes`，另外每張畫面帶 `index`。每個框有 `box`（畫面的像素座標）、`unit`（單位的英文名或建築的 `class_id`；藏得太深而不值得要求偵測器找到的建築為 null）、`key`（label map 裡該類別的 key，同樣情況為 null）與 `style`（單位圖片為 `battle` 或 `tile`，建築為佔地，null 框為 `building`）。
+`labels.json` 的 `screens` 與 `eval/*/labels.json` 一樣：`file` 在 `frames/` 底下、`screen`（`battle` 或 `menu`）、`world` 與 `boxes`，另加每張畫面的 `index`。框有畫面像素中的 `box`、`unit`（單位的英文名稱或建築的 `class_id`，被遮得太多、不對偵測器計分的建築為 null）、`key`（類別在標籤檔裡的 key，同樣可為 null）與 `style`（單位圖片為 `battle` 或 `tile`，建築為佔地大小，null 的框為 `building`）。
 
-`set.json` 記錄 `seed`、`count`、`image_size`、`quality`、畫這組用的資料設定（路徑相對於 `data/coc/`）、切 HUD 用的畫面、依序排列的類別 key 與 commit。第 `i` 張只由 seed 與 `i` 決定，HUD 只切一次並存成 `hud.png`，所以中斷的執行會從中斷處接著畫，`count` 調大會補上缺的畫面，同一個 commit 與設定會畫出同一組；用不同設定寫進同一個資料夾會被拒絕。
+`set.json` 記下 `seed`、`count`、`image_size`、`quality`、畫這組時用的資料設定（路徑相對於 `data/coc/`，維持畫的當時的樣子）、HUD 切自哪些畫面、依序的類別 key 與 commit。第 `i` 張畫面只由 seed 與 `i` 畫出，HUD 只切一次存成 `hud.png`，所以中斷的執行會從停下處接續，較大的 `count` 會補畫缺的畫面，同樣的 commit 與設定畫出同樣的一組；用其他設定寫進同一個資料夾會被拒絕。
 
 ```bash
-uv run --no-sync synthesize name=village-a count=2000             # 6 個 worker 行程，優先權低於一般
-uv run --no-sync synthesize name=village-a count=20000 workers=12  # 補上缺的畫面
+uv run --no-sync synthesize name=20261201_village_2k count=2000              # 6 個低於一般優先權的 worker 行程
+uv run --no-sync synthesize name=20261201_village_20k count=20000 workers=12  # 12 個 worker；在中斷的組上再跑一次會接續
 ```
 
-### `pseudo/<name>/`
+### `labels/<YYYYMMDD>_<來源>_<標註者>/`
 
 ```text
-pseudo/<name>/
+labels/20261201_scout_pseudo-v1/
 ├── pseudo.json   標註時用的 checkpoint、門檻、區域與畫面 glob
-├── train/        labels.json 與 frames/，格式同 exams/villages/
-└── val/          同上，用來選 checkpoint
+├── labels.json   {"screens": [...]}，所有標註過的畫面，格式同 eval/villages/
+├── train.txt     要訓練的畫面，每行一個 `file`
+└── val.txt       用來選 checkpoint 的畫面
 ```
 
-由 `pseudo_label` 用偵測器 checkpoint 標註的真實主村莊畫面。最終分數達到 `keep_score`（0.7）的建築偵測成為帶 `class_id` 與 `key` 的框；其他最終分數或中心分數達到 `ignore_score`（0.3）的偵測（單位圖也算）成為 `unit` 與 `key` 為 null、`style` 為 `ignore` 的框，`ignore_regions` 的每一塊也是（預設是卡片列 `[0, 728, 1600, 900]`，每張偵察畫面上都顯示偵察者自己的軍隊）。每個框也帶著偵測的 `score`。依 `seed` 抽出 `val_count` 張（50）放進 `val/`，其餘放進 `train/`，從讀取處建立硬連結。同時存在於 `exams/` 底下的畫面（依檔名或內容）會被拒絕，已存在的資料夾也會。
+由 `pseudo_label` 用偵測器 checkpoint 標註的真實日間村莊畫面。每張畫面的 `file` 是相對於 `data/coc/` 的路徑（如 `raw/screens/20261130_scout_farming/<name>.png`），清單用同樣的路徑稱呼畫面，所以圖片留在 `raw/`，不會被複製。最終分數達 `keep_score`（0.7）的建築偵測成為帶 `class_id` 與 `key` 的框；其他最終分數或中心分數達 `ignore_score`（0.3）的偵測（包含單位圖片）成為 `unit` 與 `key` 為 null、`style` 為 `ignore` 的框，每個 `ignore_regions`（預設為卡片列 `[0, 728, 1600, 900]`，每張偵查畫面上都會顯示偵查者自己的軍隊）也是。每個框另帶該偵測的 `score`。依 `seed` 挑出的 `val_count`（50）張畫面進 `val.txt`，其餘進 `train.txt`。同時在 `eval/` 底下（依檔名或內容）的畫面會被拒絕，已存在的資料夾也是。
 
 ```bash
-uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
 ```
+
+### 資料集版本
+
+`configs/data/dataset/<version>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<version>` 選用；`v2b.yaml` 是 village v2b 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
 
 ### 資料從哪來
 
-| 資料夾                                                   | 產生方式                                                            | 需要                                                                                                                  |
-| -------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `art/icons/`                                             | `ai_coc dataset icons --dir data/coc/art/icons`                     | Windows、已開啟並裝好遊戲的 MuMu Player 12 或 LDPlayer 14（它從模擬器上讀遊戲自己的檔案）；不碰畫面，不花資源         |
-| `art/buildings/`                                         | `ai_coc dataset buildings --dir data/coc/art/buildings`             | 同上；需要幾分鐘                                                                                                      |
-| `screens/scout/day/`                                     | `ai_coc dataset scout --dir data/coc/screens/scout/day --count 100` | 同上，遊戲須為 1600x900，而且它會操作遊戲：一個對手接一個對手搜尋，每次搜尋都花金幣（`--keep-gold` 設定停下來的底線） |
-| `exams/battle_cards/`、`exams/menus/`、`exams/villages/` | 人工或 agent 標註                                                   | 無法重新產生                                                                                                          |
-| `screens/backgrounds/`                                   | 空村莊的截圖，手動保存                                              | 無法重新產生                                                                                                          |
-| `synthetic/<名稱>/`                                      | `uv run --no-sync synthesize name=<名稱> count=<n>`                 | `art/` 與 `screens/`；可依 `set.json` 重畫                                                                            |
-| `pseudo/<name>/`                                         | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<name>`        | 訓練好的村莊偵測器 checkpoint 與 `screens/scout/day/`                                                                 |
+| 資料夾                                                | 產生端                                                                                | 需要                                                                                                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `raw/art/icons/`                                      | `ai_coc dataset icons --dir data/coc/raw/art/icons`                                   | Windows，執行中並已安裝遊戲的 MuMu Player 12 或 LDPlayer 14（從模擬器讀遊戲本身的檔案）；不碰任何畫面、不花任何東西             |
+| `raw/art/buildings/`                                  | `ai_coc dataset buildings --dir data/coc/raw/art/buildings`                           | 同上；幾分鐘                                                                                                                    |
+| `raw/screens/<YYYYMMDD>_<來源>_<內容>/`               | `ai_coc dataset scout --dir data/coc/raw/screens/<YYYYMMDD>_scout_<內容> --count 100` | 同上，遊戲為 1600x900，而且會操作遊戲：一個接一個搜尋對手，每次搜尋都花金幣（`--keep-gold` 設定停止的下限）；每一批用新的資料夾 |
+| `raw/backgrounds/`                                    | 空村莊的截圖，手動保存                                                                | 無法重新產生                                                                                                                    |
+| `eval/battle_cards/`、`eval/menus/`、`eval/villages/` | 由人工或 agent 標註                                                                   | 無法重新產生                                                                                                                    |
+| `synthetic/<YYYYMMDD>_<名稱>_<數量>/`                 | `uv run --no-sync synthesize name=<名稱> count=<數量>`                                | `raw/art/` 與 `raw/screens/`；依其 `set.json` 重畫                                                                              |
+| `labels/<YYYYMMDD>_<來源>_<標註者>/`                  | `uv run --no-sync pseudo_label ckpt_path=<ckpt> name=<名稱>`                          | 訓練好的村莊偵測器 checkpoint 與 `raw/screens/`                                                                                 |
 
-`icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同一版本再跑一次會整個換掉。遊戲更新後兩個都重跑一次；`scout` 與 `exams/` 不受影響。`exams/` 無法重新產生，請自行備份，手動保存的 `screens/backgrounds/` 也一樣；`art/` 可以重新產生。
+`icons` 與 `buildings` 會在 `--dir` 裡建一個以遊戲版本命名的資料夾，同版本再跑一次會取代它。遊戲更新後兩個都再跑一次；`scout` 與 `eval/` 照常可用。`eval/` 與 `raw/` 底下的畫面無法重新產生，請自行備份，手動保存的 `raw/backgrounds/` 也是；`raw/art/` 可以重新產生。
 
 ## 村莊地圖幾何
 
@@ -198,7 +216,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 '
 
 ### 資料
 
-訓練讀取 `art/icons/`（合成卡片）與 `exams/battle_cards/`（真實卡片：測試集，以及合成卡片後面的戰場背景），見[資料格式](#%E8%B3%87%E6%96%99%E6%A0%BC%E5%BC%8F)。訓練只需要 `art/icons/`；沒有 `exams/battle_cards/` 時改用合成卡片測試，沒有 `exams/battle_cards/frames/` 時合成背景改為雜訊。
+訓練讀取 `raw/art/icons/`（合成卡片）與 `raw/screens/20261130_scout_farming/`（它們後面的戰場背景），並用 `eval/battle_cards/`（真實卡片）測試，見[資料格式](#%E8%B3%87%E6%96%99%E6%A0%BC%E5%BC%8F)。訓練只需要 `raw/art/icons/`；沒有 `eval/battle_cards/` 時改用合成卡片測試，沒有那些畫面時合成背景改為雜訊。`eval/` 底下的任何東西都不會當背景。
 
 ### 訓練
 
@@ -235,12 +253,12 @@ ONNX 模型的輸入是卡片切圖（在 1600x900 戰鬥畫面上以卡片中�
 
 偵測器的輸入是整張畫面，輸出畫面上每個單位圖片的框，各附單位（與分類器相同的類別與標籤對照）與分數，不論遊戲把圖片畫在哪裡、畫多大：戰鬥卡片列、軍隊編輯的卡片與小圖、已儲存的軍隊、增援視窗、聊天請求。不必先把圖片切出來。它是單階段、無 anchor 的網路：ResNet18 特徵金字塔在 8 x 8 px 的格子上預測每一格是圖片中心的可能性、圍住它的框與單位。
 
-訓練只用合成畫面。十張裡有六張是戰鬥畫面，依遊戲的排法放一列 1 到 14 張合成卡片（卡片間距 120 到 127 px，部隊、援軍部隊、攻城機器、英雄、法術之間留較寬的間隔，卡片列捲動超出畫面邊緣時卡片被切掉，最後一張後面有空格）。其餘是選單：視窗與面板上排著格狀或互相重疊成列的單位小圖，寬 44 到 200 px，帶著那些畫面會加的標記（數量、等級徽章、資訊按鈕、人口或費用欄），有些變灰或半透明，旁邊還有不含單位的誘餌小圖與小徽章，代替英雄裝備與寵物，一律不框。兩種畫面的背景戰場都取自 `screens/scout/day/`。
+訓練只用合成畫面。十張裡有六張是戰鬥畫面，依遊戲的排法放一列 1 到 14 張合成卡片（卡片間距 120 到 127 px，部隊、援軍部隊、攻城機器、英雄、法術之間留較寬的間隔，卡片列捲動超出畫面邊緣時卡片被切掉，最後一張後面有空格）。其餘是選單：視窗與面板上排著格狀或互相重疊成列的單位小圖，寬 44 到 200 px，帶著那些畫面會加的標記（數量、等級徽章、資訊按鈕、人口或費用欄），有些變灰或半透明，旁邊還有不含單位的誘餌小圖與小徽章，代替英雄裝備與寵物，一律不框。兩種畫面的背景戰場都取自 `raw/screens/20261130_scout_farming/`。
 
-測試用訓練從不使用的真實畫面：`exams/battle_cards/frames/` 裡 77 張標註好的戰鬥畫面，是必須持續通過的門檻；以及 `exams/menus/` 裡的畫面，每個框都標記其圖片樣式，所以報告會分樣式各自計分。
+測試用訓練從不使用的真實畫面：`eval/battle_cards/frames/` 裡 77 張標註好的戰鬥畫面，是必須持續通過的門檻；以及 `eval/menus/` 裡的畫面，每個框都標記其圖片樣式，所以報告會分樣式各自計分。
 
 ```text
-data/coc/exams/menus/
+data/coc/eval/menus/
 ├── labels.json   每張畫面：檔案、畫面種類、村莊，以及各個框（像素座標、單位英文名稱，或不計分的框為 null、樣式）
 └── frames/       這些畫面
 ```
@@ -282,12 +300,12 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 
 同一個網路也找出主村莊的建築，並附上等級：buildings manifest 裡每一種外觀一個類別（所有 `kind: building`、`world: day` 的 `class_id`，遊戲版本 19.32.4 共 487 個），涵蓋其 `levels` 內的等級，排在 144 個單位類別之後。城牆、陷阱、障礙物、裝飾與建築大師基地的建築不是類別。
 
-沒有任何來源提供真實畫面上建築的位置，所以只用合成畫面訓練，由[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)用 `art/buildings/` 的圖畫出：
+沒有任何來源提供真實畫面上建築的位置，所以只用合成畫面訓練，由[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)用 `raw/art/buildings/` 的圖畫出：
 
-- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `screens/backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。每個基地有一個等級，各種建築的數量大約和真實基地一樣（一座大本營、最多六座金礦、很少出現隱形電磁塔，因為偵查時看不到），每棟都取該種建築裡最接近這個等級的類別，有些基地則不分等級；城牆也跟著這個等級。四個基地裡有三個照玩家的蓋法擠在一起：一個大小剛好以真實基地的密度裝下所有建築的方格，四周與中間有城牆，建築放在裡面，墓碑散在建築之間，擠不進去的放到城牆外。其餘的建築散在 44 格見方內或往中間擠，配上成段與成圈的城牆。樣式隨機（砲塔方向、填充程度、另一種模式），有的建築底下墊一塊較暗的佔地色塊，障礙物多半落在外圍一圈，裝飾到處都有，一律不框。沒有陷阱：對手的陷阱是看不見的。建築周圍一格內戰鬥時不能下兵的地面會變暗，常常是一格一格的棋盤紋，外面圍一條細紅線；部落城堡上方多半有部落徽章（帶等級）和大字描邊的部落名稱。
-- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `screens/scout/day/` 與 `exams/battle_cards/frames/` 的真實主村莊畫面中最多 48 張切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面站在沒有建築的村莊上，所以沒有任何未框的建築會進到網路；不再有真實畫面借出戰場，`screens/scout/day/` 空出來可以拿來測試。
+- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `raw/backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。每個基地有一個等級，各種建築的數量大約和真實基地一樣（一座大本營、最多六座金礦、很少出現隱形電磁塔，因為偵查時看不到），每棟都取該種建築裡最接近這個等級的類別，有些基地則不分等級；城牆也跟著這個等級。四個基地裡有三個照玩家的蓋法擠在一起：一個大小剛好以真實基地的密度裝下所有建築的方格，四周與中間有城牆，建築放在裡面，墓碑散在建築之間，擠不進去的放到城牆外。其餘的建築散在 44 格見方內或往中間擠，配上成段與成圈的城牆。樣式隨機（砲塔方向、填充程度、另一種模式），有的建築底下墊一塊較暗的佔地色塊，障礙物多半落在外圍一圈，裝飾到處都有，一律不框。沒有陷阱：對手的陷阱是看不見的。建築周圍一格內戰鬥時不能下兵的地面會變暗，常常是一格一格的棋盤紋，外面圍一條細紅線；部落城堡上方多半有部落徽章（帶等級）和大字描邊的部落名稱。
+- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `raw/screens/` 的真實主村莊畫面中最多 48 張切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面站在沒有建築的村莊上，所以沒有任何未框的建築會進到網路；不再有真實畫面借出戰場，`raw/screens/` 底下的畫面空出來可以拿來測試。
 
-測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `exams/villages/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
+測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `eval/villages/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
 
 ```bash
 uv run --no-sync train experiment=village
@@ -296,11 +314,12 @@ uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path
 uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` 與 `experiment=village_v2b` 只從檔案訓練，不畫任何畫面：從每次執行在 `model.init_weights` 指定的 checkpoint 權重開始（`null` 則只從 ImageNet backbone 開始），照原樣讀取 `data.synthetic_dirs` 裡的合成集，並依 `pseudo/scout-v1/val/` 上只算建築的 `val/right`（其標註建築在分數門檻下被找對的比例）保留 checkpoint。`village_v2b` 另外讓 `pseudo/scout-v1/train/` 佔每個 batch 的 `real_share`（0.3），兩者沒有其他差別。沒有類別的框在那裡什麼都不教，既不教有建築也不教沒有。訓練畫面在載入時加上劣化與色彩抖動，真實畫面另外隨機放大最多 `real_zoom`（1.25）倍；6 個 loader worker 以低於一般的優先權執行。不讀 `exams/` 底下的任何資料夾，兩者也都不跑測試步驟：exams 照上面用 `evaluate` 評分。
+`experiment=village_v2a` 與 `experiment=village_v2b` 只從檔案訓練，不畫任何畫面：從每次執行在 `model.init_weights` 指定的 checkpoint 權重開始（`null` 則只從 ImageNet backbone 開始），並依資料集版本的 `val_lists` 上只算建築的 `val/right`（其標註建築在分數門檻下被找對的比例）保留 checkpoint。資料來自 `configs/data/dataset/<version>.yaml`（見[資料集版本](#%E8%B3%87%E6%96%99%E9%9B%86%E7%89%88%E6%9C%AC)）：`village_v2b` 是 `village_v2a` 搭配 `v2b`，後者另外讓 `train.txt` 的 450 張標註過的真實畫面佔每個 batch 的 `real_share`（0.3）。沒有類別的框在那裡什麼都不教，既不教有建築也不教沒有。訓練畫面在載入時加上劣化與色彩抖動，真實畫面另外隨機放大最多 `real_zoom`（1.25）倍；6 個 loader worker 以低於一般的優先權執行。不讀 `eval/` 底下的任何東西，兩者也都不跑測試步驟：測試集照上面用 `evaluate` 評分。
 
 ```bash
-uv run --no-sync train experiment=village_v2a 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/<name>]' model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # 資料集 v2b
+uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
 ```
 
 輸入與解碼都和單位偵測器相同，只是每張輸出 300 列而不是 100 列（一座滿的基地有遠超過 100 棟建築），每列 631 個 logit。標籤對照先列單位再列建築：建築的項目有 `kind: building`、其 `class_id`、`levels` 與 `footprint`。每個建築類別都是 `day` 類別，所以在建築大師基地畫面上沒有任何一個能勝出。
@@ -309,7 +328,7 @@ uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_
 
 整條流程只需要這個 repo 與 `data/coc/`。每一步只讀 `data/coc/` 與傳給它的 checkpoint 路徑，執行結果寫在 `logs/<task>/runs/<日期>_<時間>/`（`paths.log_dir`）。
 
-1. **準備 `data/coc/`。** 它被 git 忽略，每台機器自行放入：`art/icons/<遊戲版本>/`、`art/buildings/<遊戲版本>/` 與 `screens/scout/day/` 來自 `ai_coc dataset icons`、`ai_coc dataset buildings` 與 `ai_coc dataset scout`（見[資料從哪來](#%E8%B3%87%E6%96%99%E5%BE%9E%E5%93%AA%E4%BE%86)）；`exams/` 與 `screens/backgrounds/` 是手動保存的，無法重新產生。放在別處時把 `paths.coc_data_dir` 指過去。
+1. **準備 `data/coc/`。** 它被 git 忽略，每台機器自行放入：`raw/art/icons/<遊戲版本>/`、`raw/art/buildings/<遊戲版本>/` 與每批偵查一個日期資料夾的 `raw/screens/` 來自 `ai_coc dataset icons`、`ai_coc dataset buildings` 與 `ai_coc dataset scout`（見[資料從哪來](#%E8%B3%87%E6%96%99%E5%BE%9E%E5%93%AA%E4%BE%86)）；`eval/` 與 `raw/backgrounds/` 是手動保存的，無法重新產生。放在別處時把 `paths.coc_data_dir` 指過去。
 
 2. **安裝** GPU 與 ONNX extras：
 
@@ -317,25 +336,25 @@ uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_
     uv sync --extra cu132 --extra onnx --all-groups
     ```
 
-3. **畫一組合成集**到 `synthetic/<名稱>/`：
+3. **畫一組合成集**到 `synthetic/<YYYYMMDD>_<名稱>_<數量>/`：
 
     ```bash
-    uv run --no-sync synthesize name=village-a count=20000
+    uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **用 checkpoint 標註真實畫面**到 `pseudo/<名稱>/train/` 與 `pseudo/<名稱>/val/`：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框；同時是 exam 的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`。
+4. **用 checkpoint 標註真實畫面**到 `labels/<YYYYMMDD>_<來源>_<標註者>/`，由 `train.txt` 與 `val.txt` 列出兩部分的畫面：最終分數 0.7 以上的建築偵測成為標註；其他最終分數或中心分數 0.3 以上的偵測，以及卡片列 `[0, 728, 1600, 900]`，成為不計分的框；同時是測試畫面的畫面會被拒絕。第一個 checkpoint 來自訓練時邊畫畫面的 `train experiment=village`。
 
     ```bash
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=scout-v1 'frames=${paths.coc_data_dir}/screens/scout/day/*.png'
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
     ```
 
-5. **訓練** `village_v2a`（只有合成畫面）或 `village_v2b`（再加上標註過的真實畫面）。兩者都跑完 8 個 epoch，寫出 `checkpoints/epoch_<n>.ckpt`（在 `pseudo/scout-v1/val/` 上 `val/right` 最好的 epoch）與 `checkpoints/last.ckpt`。驗證標註就是標註用 checkpoint 自己有把握的偵測，所以那個 checkpoint 在 `val/right` 上約為 1.0，它漏掉的建築在那裡不算分，只有 exams 看得到：
+5. 在 `configs/data/dataset/<version>.yaml` **指定資料**（合成集、訓練清單與驗證清單），如 `v2b.yaml`，然後在上面**訓練** `village_v2a` 或 `village_v2b`。兩者都跑完 8 個 epoch，寫出 `checkpoints/epoch_<n>.ckpt`（在該版本驗證清單上 `val/right` 最好的 epoch）與 `checkpoints/last.ckpt`。驗證標註就是標註用 checkpoint 自己有把握的偵測，所以那個 checkpoint 在 `val/right` 上約為 1.0，它漏掉的建築在那裡不算分，只有測試集看得到：
 
     ```bash
-    uv run --no-sync train experiment=village_v2b 'data.synthetic_dirs=[${paths.coc_data_dir}/synthetic/village-a]' model.init_weights=/path/to/checkpoint.ckpt
+    uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
     ```
 
-6. **為 exams 評分**（`exams/battle_cards/`、`exams/menus/`、`exams/villages/`），前面任何一步都不讀它們。執行會寫出 `detect_report.json`（在 `model.score_threshold`（0.7）下的計數，分類別、分佔地大小、也分建築種類）與 `detect_review.png`；加上 `model.score_threshold=0.3` 則改在 0.3 計數：
+6. **為測試集評分**（`eval/battle_cards/`、`eval/menus/`、`eval/villages/`），前面任何一步都不讀它們。執行會寫出 `detect_report.json`（在 `model.score_threshold`（0.7）下的計數，分類別、分佔地大小、也分建築種類）與 `detect_review.png`；加上 `model.score_threshold=0.3` 則改在 0.3 計數：
 
     ```bash
     uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt

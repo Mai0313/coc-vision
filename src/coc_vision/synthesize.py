@@ -1,6 +1,6 @@
 """Write a synthetic screen set to disk: screens at the network's input size with every box and class in one labels file, drawn once and read back by any training run.
 
-The set is a folder holding `frames/<index>.jpg`, `labels.json` in the format of `exams/*/labels.json`, and `set.json` with everything needed to draw it again. Screen `i` is drawn from the seed and `i` alone, so a stopped run resumes where it stopped and the same settings draw the same set.
+The set is a folder holding `frames/<index>.jpg`, `labels.json` in the format of `eval/*/labels.json`, and `set.json` with everything needed to draw it again. Screen `i` is drawn from the seed and `i` alone, so a stopped run resumes where it stopped and the same settings draw the same set.
 """
 
 from __future__ import annotations
