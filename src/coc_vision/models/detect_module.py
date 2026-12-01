@@ -287,21 +287,25 @@ class DetectLitModule(LightningModule):
         p, labels = probs.max(dim=2)
         frames = []
         building = torch.tensor(self.class_building, dtype=torch.bool, device=labels.device)
+        building_cpu = torch.tensor(self.class_building, dtype=torch.bool)
         for i, meta in enumerate(metas):
             w, h = meta["size"]
             scale = torch.tensor([w, h, w, h], dtype=torch.float32)
             keep = scores[i] > 0
+            gt_labels = targets[i]["labels"].cpu()
             # A screen whose labels cover only units (or only buildings) is not charged for the other kind.
             if meta.get("scope") == "units":
                 keep &= ~building[labels[i]]
+                gt_labels = gt_labels.masked_fill(building_cpu[gt_labels.clamp(min=0)], -1)
             elif meta.get("scope") == "buildings":
                 keep &= building[labels[i]]
+                gt_labels = gt_labels.masked_fill(~building_cpu[gt_labels.clamp(min=0)], -1)
             frames.append(
                 Frame(
                     id=str(meta["id"]),
                     size=(int(w), int(h)),
                     gt_boxes=targets[i]["boxes"].float().cpu() * scale,
-                    gt_labels=targets[i]["labels"].cpu(),
+                    gt_labels=gt_labels,
                     boxes=boxes[i][keep].cpu() * scale,
                     labels=labels[i][keep].cpu(),
                     scores=(scores[i][keep] * p[i][keep]).cpu(),

@@ -13,7 +13,7 @@ from hydra.core.global_hydra import GlobalHydra
 from hydra.core.hydra_config import HydraConfig
 
 from coc_vision.train import train
-from coc_vision.pseudo_label import write_split, exam_screens, label_screens
+from coc_vision.pseudo_label import load_armies, write_split, exam_screens, label_screens
 from coc_vision.data.screen_file_datamodule import ScreenFileDataModule
 from coc_vision.data.components.screen_files import ScreenFiles, MixedBatches
 from coc_vision.models.components.box_metrics import Frame
@@ -398,3 +398,132 @@ def test_v2b_names_the_data_village_v2b_trained_on(tmp_path: Path) -> None:
     assert Path(cfg.data.eval_dir) == tmp_path / "eval"
     other = _compose(["experiment=village_v2b", "data/dataset=v2b"], tmp_path, tmp_path / "run")
     assert other.data.synthetic_dirs == cfg.data.synthetic_dirs
+    v3 = _compose(["experiment=village_v2b", "data/dataset=v3"], tmp_path, tmp_path / "run")
+    assert [Path(d) for d in v3.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261201_village_20k"
+    ]
+    assert len(v3.data.train_lists) == 3
+    assert len(v3.data.val_lists) == 3
+
+
+def test_load_armies_reads_single_and_multi_army_batches(tmp_path: Path) -> None:
+    """`load_armies` resolves units from `army.json` or `armies.json` and rejects missing or ambiguous matches."""
+    single = tmp_path / "single"
+    single.mkdir()
+    (single / "army.json").write_text(
+        json.dumps({
+            "units": {"Archer": 2},
+            "siege": "Sky Wagon",
+            "heroes": ["Royal Champion"],
+            "spells": {"Rage Spell": 4},
+        }),
+        encoding="utf-8",
+    )
+    f_single = single / "frame-0001.png"
+    f_single.write_bytes(b"")
+
+    multi = tmp_path / "multi"
+    multi.mkdir()
+    (multi / "armies.json").write_text(
+        json.dumps({
+            "heroes": ["Minion Prince"],
+            "armies": {
+                "a1": {"units": {"Valkyrie": 10}, "siege": "Battle Blimp", "spells": {"Haste": 1}}
+            },
+        }),
+        encoding="utf-8",
+    )
+    f_multi = multi / "2026-12-01-pseudo2-a1-0001.png"
+    f_multi.write_bytes(b"")
+    assert load_armies([f_single, f_multi]) == [
+        ["Archer", "Sky Wagon", "Royal Champion", "Rage Spell"],
+        ["Valkyrie", "Battle Blimp", "Minion Prince", "Haste"],
+    ]
+
+    bad_name = multi / "2026-12-01-pseudo2-a2-0001.png"
+    bad_name.write_bytes(b"")
+    with pytest.raises(KeyError, match="Cannot match"):
+        load_armies([bad_name])
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    f_empty = empty / "frame.png"
+    f_empty.write_bytes(b"")
+    with pytest.raises(FileNotFoundError, match=r"No army\.json"):
+        load_armies([f_empty])
+
+
+class _ArmyModel:
+    """Stands in for a detector on a screen with a building, a card, a duplicate card and an edge card."""
+
+    labels: ClassVar[dict[str, Any]] = {"classes": _CLASSES}
+
+    def parameters(self):  # noqa: ANN202
+        return iter([torch.zeros(1)])
+
+    def __call__(self, images: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        centres = torch.tensor([[0.9, 0.85, 0.7, 0.8, 0.0]]).expand(len(images), -1)
+        logits = torch.tensor([
+            [
+                [-5.0, 5.0],  # building
+                [5.0, -5.0],  # non-edge Barbarian card
+                [5.0, -5.0],  # duplicate Barbarian card beyond army count
+                [5.0, -5.0],  # edge-clipped card
+                [0.0, 0.0],
+            ]
+        ]).expand(len(images), -1, -1)
+        return torch.zeros(len(images), 5, 4), centres, logits
+
+    def _frames_of(self, decoded: tuple[torch.Tensor, ...], batch: tuple[Any, ...]) -> list[Frame]:
+        boxes = torch.tensor([
+            [100.0, 100, 160, 150],  # building above BAND_TOP
+            [200, 743, 308, 888],  # non-edge Barbarian card
+            [400, 743, 508, 888],  # duplicate Barbarian card -> ignored
+            [1540, 743, 1598, 888],  # edge card (x2 >= 1592) -> ignored
+        ])
+        return [
+            Frame(
+                id=m["id"],
+                size=m["size"],
+                gt_boxes=torch.zeros(0, 4),
+                gt_labels=torch.zeros(0, dtype=torch.long),
+                boxes=boxes,
+                labels=torch.tensor([1, 0, 0, 0]),
+                scores=torch.tensor([0.85, 0.45, 0.4, 0.8]),
+            )
+            for m in batch[3]
+        ]
+
+
+def test_label_screens_matches_army_cards_and_omits_card_row_ignore(tmp_path: Path) -> None:
+    """With `armies`, one matching non-edge card per expected unit becomes `battle`, extras stay `ignore`, and card-row `ignore_regions` are dropped."""
+    path = tmp_path / "scout.png"
+    Image.new("RGB", (1600, 900)).save(path)
+    (screen,) = label_screens(
+        _ArmyModel(),  # ty: ignore[invalid-argument-type]
+        [path],
+        (36, 64),
+        keep_score=0.7,
+        ignore_score=0.3,
+        ignore_regions=[[0, 0, 100, 100], [0, 728, 1600, 900]],
+        armies=[["Barbarian"]],
+    )
+    assert [(b["unit"], b["style"]) for b in screen["boxes"]] == [
+        ("Cannon_3", "3x3"),
+        ("Barbarian", "battle"),
+        (None, "ignore"),
+        (None, "ignore"),
+        (None, "ignore"),
+    ]
+    assert screen["boxes"][1]["score"] == pytest.approx(0.85)
+    assert screen["boxes"][-1]["box"] == [0.0, 0.0, 100.0, 100.0]
+    with pytest.raises(KeyError, match="UnknownUnit"):
+        label_screens(
+            _ArmyModel(),  # ty: ignore[invalid-argument-type]
+            [path],
+            (36, 64),
+            keep_score=0.7,
+            ignore_score=0.3,
+            ignore_regions=[],
+            armies=[["UnknownUnit"]],
+        )

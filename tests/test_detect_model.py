@@ -181,6 +181,11 @@ def test_a_screen_is_scored_only_on_the_classes_its_labels_cover() -> None:
     assert len(module._frames_of(_decoded(0), _frame_batch("units", [0]))[0].boxes) == 1
     assert not len(module._frames_of(_decoded(0), _frame_batch("buildings", [1]))[0].boxes)
     assert len(module._frames_of(_decoded(2), _frame_batch("buildings", [1]))[0].boxes) == 1
+    # A screen carrying both kinds masks out the other kind's ground-truth boxes too.
+    assert module._frames_of(_decoded(2), _frame_batch("buildings", [0]))[
+        0
+    ].gt_labels.tolist() == [-1]
+    assert module._frames_of(_decoded(0), _frame_batch("units", [1]))[0].gt_labels.tolist() == [-1]
 
 
 def test_building_types_count_a_wrong_level_as_the_right_building() -> None:

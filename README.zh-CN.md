@@ -173,15 +173,16 @@ labels/20261201_scout_pseudo-v1/
 └── val.txt       用来选 checkpoint 的画面
 ```
 
-由 `pseudo_label` 用检测器 checkpoint 标注的真实日间村庄画面。每张画面的 `file` 是相对于 `data/coc/` 的路径（如 `raw/screens/20261130_scout_farming/<name>.png`），清单用同样的路径称呼画面，所以图片留在 `raw/`，不会被拷贝。最终分数达 `keep_score`（0.7）的建筑检测成为带 `class_id` 与 `key` 的框；其他最终分数或中心分数达 `ignore_score`（0.3）的检测（包含单位图片）成为 `unit` 与 `key` 为 null、`style` 为 `ignore` 的框，每个 `ignore_regions`（默认为卡片列 `[0, 728, 1600, 900]`，每张侦查画面上都会显示侦查者自己的军队）也是。每个框另带该检测的 `score`。依 `seed` 挑出的 `val_count`（50）张画面进 `val.txt`，其余进 `train.txt`。同时在 `eval/` 底下（依文件名或内容）的画面会被拒绝，已存在的文件夹也是。
+由 `pseudo_label` 用检测器 checkpoint 标注的真实日间村庄画面。每张画面的 `file` 是相对于 `data/coc/` 的路径（如 `raw/screens/20261130_scout_farming/<name>.png`），清单用同样的路径称呼画面，所以图片留在 `raw/`，不会被拷贝。最终分数达 `keep_score`（0.7）的建筑检测成为带 `class_id` 与 `key` 的框；其他最终分数或中心分数达 `ignore_score`（0.3）的检测（包含单位图片）成为 `unit` 与 `key` 为 null、`style` 为 `ignore` 的框，每个 `ignore_regions`（默认为卡片列 `[0, 728, 1600, 900]`，每张侦查画面上都会显示侦查者自己的军队）也是。加上 `army=true` 则改读画面文件夹里的 `armies.json` 或 `army.json`，把卡片列里非边缘的战斗卡片标上已知单位类别，不再忽略卡片列。每个框另带该检测的 `score`。依 `seed` 挑出的 `val_count`（50）张画面进 `val.txt`，其余进 `train.txt`。同时在 `eval/` 底下（依文件名或内容）的画面会被拒绝，已存在的文件夹也是。
 
 ```bash
 uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
+uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
 ```
 
 ### 数据集版本
 
-`configs/data/dataset/<version>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<version>` 选用；`v2b.yaml` 是 village v2b 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
+`configs/data/dataset/<version>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<version>` 选用；`v2b.yaml` 是 village v2b 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`v3.yaml` 则改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
 
 ### 数据从哪来
 
@@ -342,10 +343,11 @@ uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_
     uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **用 checkpoint 标注真实画面**到 `labels/<YYYYMMDD>_<来源>_<标注者>/`，由 `train.txt` 与 `val.txt` 列出两部分的画面：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片列 `[0, 728, 1600, 900]`，成为不计分的框；同时是测试画面的画面会被拒绝。第一个 checkpoint 来自训练时边画画面的 `train experiment=village`。
+4. **用 checkpoint 标注真实画面**到 `labels/<YYYYMMDD>_<来源>_<标注者>/`，由 `train.txt` 与 `val.txt` 列出两部分的画面：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片列 `[0, 728, 1600, 900]`，成为不计分的框（文件夹带有 `army.json` / `armies.json` 时可加 `army=true` 改为标注卡片列里非边缘的单位）；同时是测试画面的画面会被拒绝。第一个 checkpoint 来自训练时边画画面的 `train experiment=village`。
 
     ```bash
     uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
+    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
 5. 在 `configs/data/dataset/<version>.yaml` **指定数据**（合成集、训练清单与验证清单），如 `v2b.yaml`，然后在上面**训练** `village_v2a` 或 `village_v2b`。两者都跑完 8 个 epoch，写出 `checkpoints/epoch_<n>.ckpt`（在该版本验证清单上 `val/right` 最好的 epoch）与 `checkpoints/last.ckpt`。验证标注就是标注用 checkpoint 自己有把握的检测，所以那个 checkpoint 在 `val/right` 上约为 1.0，它漏掉的建筑在那里不算分，只有测试集看得到：
