@@ -27,7 +27,7 @@ def test_experiments(tmp_path: Path, synthetic_mnist_dir: Path) -> None:
         "-m",
         "coc_vision.train",
         "-m",
-        "experiment=glob(*,exclude=[cards,unit_icons,village,village_v2a,village_v2b])",
+        "experiment=glob(*,exclude=[cards,unit_icons,village,village_v2a,village_v2b,village_v4])",
         "++trainer.fast_dev_run=true",
         *_common_overrides(tmp_path, synthetic_mnist_dir),
     ]

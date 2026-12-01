@@ -23,12 +23,17 @@ net:
   max_detections: 100
   min_score: 0.05
   nms_iou: 0.5
+  decoupled: true
+  detail_fusion: false
+  reparam_head: false
 
 # least final score (centre score x class probability) a detection needs; 0.7 is the lowest at which the real-screen exams named no box wrong (2026-11-30): 0.3 named 15 wrong, mostly hero skins and siege side views, and 0.8 lost 20 more right boxes than 0.7
 score_threshold: 0.7
 iou_threshold: 0.5
-label_smoothing: 0.1
+label_smoothing: 0.02
 box_weight: 2.0
+type_loss_weight: 0.0
+min_sigma_scale: 0.5
 review_limit: 30
 
 # compile model for faster training with pytorch 2.0

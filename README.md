@@ -182,7 +182,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### Dataset versions
 
-`configs/data/dataset/<version>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<version>`; `v2b.yaml` is the data village v2b trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), and `v3.yaml` adds the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
+`configs/data/dataset/<version>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<version>`; `v2b.yaml` is the data village v2b trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `v3.yaml` adds the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), and `v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
 
 ### Where it comes from
 
@@ -317,10 +317,13 @@ uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/che
 
 `experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and keep the checkpoint with the best `val/right` over the dataset version's `val_lists`, the share of its labelled buildings found right at the score threshold, charged for buildings only. The data comes from `configs/data/dataset/<version>.yaml` (see [Dataset versions](#dataset-versions)): `village_v2b` is `village_v2a` on `v2b`, which adds the 450 labelled real screens of `train.txt` as `real_share` (0.3) of every batch. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. Nothing under `eval/` is read, and neither runs the test step: the test set is scored with `evaluate` as above.
 
+`experiment=village_v4` uses `model=detect_village_v4` (`mobilenetv4_conv_medium.e500_r256_in1k` with stride-4 detail fusion and re-parameterizable decoupled towers) and starts fresh from ImageNet pretrained weights (`model.init_weights=null`) on `v4` (`pseudo-v3`). Any torchvision ResNet or `timm` backbone can be selected via `model.net.backbone=<name>` (export fuses any re-parameterizable blocks automatically). Earlier checkpoints (`v1`, `v2b`, `v3`) trained with the coupled FPN head stay loadable by passing `model.net.decoupled=false` to `evaluate`, `predict`, `pseudo_label` or `export`.
+
 ```bash
 uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
 uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # dataset v2b
 uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v4                                                               # dataset v4, fresh backbone
 ```
 
 The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 631 logits per row. The label map lists the units, then the buildings: a building's entry has `kind: building`, its `class_id`, `levels` and `footprint`. Every building class is a `day` class, so on a builder base screen none can win.

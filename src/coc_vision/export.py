@@ -10,6 +10,7 @@ import importlib.util
 import hydra
 import torch
 from torch import nn
+from timm.utils import reparameterize_model
 
 from coc_vision.utils import RankedLogger, extras, task_wrapper, setup_project_root
 
@@ -231,6 +232,7 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
         net if cfg.get("export_net_only", True) and isinstance(net, nn.Module) else model
     )
     export_module.eval()
+    export_module = reparameterize_model(export_module, inplace=False).eval()
 
     input_shape = tuple(int(d) for d in cfg.input_shape)
     dummy_input = torch.randn(*input_shape)
