@@ -11,6 +11,7 @@ from torch.utils.data import Dataset, DataLoader, ConcatDataset
 
 from coc_vision.data.components.synth import SynthConfig
 from coc_vision.data.components.units import Unit, load_units
+from coc_vision.data.components.eval_guard import refuse_eval
 from coc_vision.data.components.screen_synth import SCREEN_H, SCREEN_W, ScreenConfig
 from coc_vision.data.components.village_synth import (
     Building,
@@ -69,6 +70,10 @@ class UnitIconDataModule(LightningDataModule):
         hud_dirs: Directories of real day battle or scout screens of different villages the HUD is cut from; the building exams' screens and the night screens a `worlds.tsv` names are left out.
         editor_ground: The empty layout-editor screen some villages stand on, or `None`.
         village: Overrides of the village layout's ranges (`VillageConfig` fields).
+        eval_dir: The test set's folder, which `backgrounds_dir`, `hud_dirs` and `editor_ground` may not lie in.
+
+    Raises:
+        ValueError: If one of them lies inside `eval_dir`.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -96,6 +101,7 @@ class UnitIconDataModule(LightningDataModule):
         hud_dirs: Sequence[str] = (),
         editor_ground: str | None = None,
         village: dict[str, Any] | None = None,
+        eval_dir: str | None = None,
     ) -> None:
         super().__init__()
         background_box = tuple(int(v) for v in background_box) if background_box else None
@@ -126,6 +132,7 @@ class UnitIconDataModule(LightningDataModule):
         self.building_exams_dir = Path(building_exams_dir) if building_exams_dir else None
         self.hud_dirs = [Path(d) for d in hud_dirs]
         self.editor_ground = editor_ground
+        refuse_eval(eval_dir, [self.backgrounds_dir, *self.hud_dirs, editor_ground])
         self.village = VillageConfig(**village)
         self.batch_size_per_device = batch_size
         self.units: list[Unit] = load_units(self.icons_dir)

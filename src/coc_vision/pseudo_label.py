@@ -1,12 +1,11 @@
 """Label real screens with a detector checkpoint, for training: confident building detections become labelled boxes, and uncertain detections, unit pictures and fixed screen regions become boxes no prediction is charged for.
 
-The labelled screens are written as two folders in the format of `exams/*/labels.json`, `train/` and `val/`, with the screens hard-linked (or copied) into each one's `frames/`. A screen found anywhere under the exams folder, by name or by content, is refused.
+The labels are written to one folder in the format of `eval/*/labels.json`: `labels.json` with every screen's `file` relative to the data folder, and `train.txt` and `val.txt` listing the screens of each part. No screen is copied. A screen found anywhere under the eval folder, by name or by content, is refused.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 from typing import TYPE_CHECKING, Any
 import hashlib
 from pathlib import Path
@@ -17,6 +16,7 @@ import numpy as np
 import torch
 
 from coc_vision.utils import RankedLogger, setup_project_root
+from coc_vision.data.components.eval_guard import refuse_eval
 from coc_vision.data.components.card_datasets import to_tensor
 
 if TYPE_CHECKING:
@@ -36,17 +36,17 @@ def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def exam_screens(paths: Sequence[Path], exams_dir: Path) -> list[Path]:
-    """Return the screens among `paths` that are also under `exams_dir`, by file name or by content.
+def exam_screens(paths: Sequence[Path], eval_dir: Path) -> list[Path]:
+    """Return the screens among `paths` that are also under `eval_dir`, by file name or by content.
 
     Args:
         paths: The screens to check.
-        exams_dir: The folder holding every exam.
+        eval_dir: The folder holding the test set.
 
     Returns:
-        The screens found among the exams.
+        The screens found among the test screens.
     """
-    exams = [p for p in exams_dir.rglob("*") if p.is_file()]
+    exams = [p for p in eval_dir.rglob("*") if p.is_file()]
     names = {p.name for p in exams}
     # Only files of the same size can hold the same bytes, so only those are read.
     sizes = {p.stat().st_size for p in paths} & {p.stat().st_size for p in exams}
@@ -86,7 +86,7 @@ def label_screens(  # noqa: PLR0913, PLR0917
         batch_size: Screens per forward pass.
 
     Returns:
-        One entry per screen in the format of `exams/*/labels.json`, each box with its `score`.
+        One entry per screen in the format of `eval/*/labels.json`, each box with its `score`.
     """
     if model.labels is None:
         msg = "The checkpoint carries no label map."
@@ -141,25 +141,13 @@ def label_screens(  # noqa: PLR0913, PLR0917
     return screens
 
 
-def _place(src: Path, dst: Path) -> None:
-    try:
-        dst.hardlink_to(src)
-    except OSError:
-        shutil.copy2(src, dst)
-
-
 def write_split(
-    screens: Sequence[dict[str, Any]],
-    sources: dict[str, Path],
-    out_dir: Path,
-    val_count: int,
-    seed: int,
+    screens: Sequence[dict[str, Any]], out_dir: Path, val_count: int, seed: int
 ) -> dict[str, int]:
-    """Write the labelled screens to `out_dir/train` and `out_dir/val`, `val_count` of them picked at random for `val`.
+    """Write the labelled screens to `out_dir/labels.json`, with `val_count` of them picked at random for `val.txt` and the rest in `train.txt`.
 
     Args:
-        screens: The screens' entries.
-        sources: Each entry's file name mapped to the screen file.
+        screens: The screens' entries, each `file` relative to the data folder.
         out_dir: The folder to write into.
         val_count: Screens kept apart for validation.
         seed: Seed of the pick.
@@ -172,19 +160,19 @@ def write_split(
         "val": [screens[i] for i in sorted(order[:val_count])],
         "train": [screens[i] for i in sorted(order[val_count:])],
     }
+    out_dir.mkdir(parents=True)
+    (out_dir / "labels.json").write_text(
+        json.dumps({"screens": list(screens)}, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
     for part, entries in parts.items():
-        frames = out_dir / part / "frames"
-        frames.mkdir(parents=True)
-        for s in entries:
-            _place(sources[s["file"]], frames / s["file"])
-        (out_dir / part / "labels.json").write_text(
-            json.dumps({"screens": entries}, ensure_ascii=False, indent=1), encoding="utf-8"
+        (out_dir / f"{part}.txt").write_text(
+            "".join(f"{s['file']}\n" for s in entries), encoding="utf-8", newline="\n"
         )
     return {part: len(entries) for part, entries in parts.items()}
 
 
 def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
-    """Label the screens `cfg.frames` matches with `cfg.ckpt_path` and write them to `cfg.out_dir`.
+    """Label the screens `cfg.frames` matches with `cfg.ckpt_path` and write the labels to `cfg.out_dir`.
 
     Args:
         cfg: A DictConfig configuration composed by Hydra.
@@ -193,7 +181,7 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
         The record written to `pseudo.json`.
 
     Raises:
-        ValueError: If no screen matches, or a screen is also an exam.
+        ValueError: If no screen matches, a screen lies outside `cfg.paths.coc_data_dir`, under `cfg.eval_dir`, or is also a test screen.
         FileExistsError: If `cfg.out_dir` exists.
     """
     pattern = Path(cfg.frames)
@@ -201,8 +189,13 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
     if not paths:
         msg = f"No screen matches {cfg.frames}."
         raise ValueError(msg)
-    if found := exam_screens(paths, Path(cfg.exams_dir)):
-        msg = f"{len(found)} screens are exams and are never trained on: {[p.name for p in found]}"
+    refuse_eval(cfg.eval_dir, paths)
+    if found := exam_screens(paths, Path(cfg.eval_dir)):
+        msg = f"{len(found)} screens are test screens and are never trained on: {[p.name for p in found]}"
+        raise ValueError(msg)
+    root = Path(cfg.paths.coc_data_dir).resolve()
+    if outside := [p for p in paths if not p.resolve().is_relative_to(root)]:
+        msg = f"{len(outside)} screens lie outside {root}: {[str(p) for p in outside[:3]]}"
         raise ValueError(msg)
     out = Path(cfg.out_dir)
     if out.exists():
@@ -225,9 +218,9 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
         ignore_regions=[list(r) for r in cfg.ignore_regions],
         batch_size=int(cfg.batch_size),
     )
-    counts = write_split(
-        screens, {p.name: p for p in paths}, out, int(cfg.val_count), int(cfg.seed)
-    )
+    for s, p in zip(screens, paths, strict=True):
+        s["file"] = p.resolve().relative_to(root).as_posix()
+    counts = write_split(screens, out, int(cfg.val_count), int(cfg.seed))
     record = {
         "ckpt_path": str(cfg.ckpt_path),
         "frames": str(cfg.frames),

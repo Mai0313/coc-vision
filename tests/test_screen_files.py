@@ -39,6 +39,28 @@ def _write_set(folder: Path, size: tuple[int, int], screens: list[dict[str, Any]
     return folder
 
 
+def _files(folder: Path, **kwargs: Any) -> ScreenFiles:  # noqa: ANN401
+    return ScreenFiles(folder / "labels.json", folder / "frames", _CLASSES, (36, 64), **kwargs)
+
+
+def _write_labels(
+    root: Path, name: str, size: tuple[int, int], screens: list[dict[str, Any]], **lists: list[int]
+) -> Path:
+    """Write real screens under `raw/screens/<name>` and their labels and lists under `labels/<name>`; each list holds the screens at its indices."""
+    (root / "raw" / "screens" / name).mkdir(parents=True)
+    labelled = [{**s, "file": f"raw/screens/{name}/{s['file']}"} for s in screens]
+    for s in labelled:
+        Image.new("RGB", size, (90, 150, 60)).save(root / s["file"])
+    folder = root / "labels" / name
+    folder.mkdir(parents=True)
+    (folder / "labels.json").write_text(json.dumps({"screens": labelled}), encoding="utf-8")
+    for part, indices in lists.items():
+        (folder / f"{part}.txt").write_text(
+            "".join(labelled[i]["file"] + "\n" for i in indices), encoding="utf-8"
+        )
+    return folder
+
+
 def test_a_box_names_its_class_by_key_or_by_name_and_one_with_neither_is_ignored(
     tmp_path: Path,
 ) -> None:
@@ -54,7 +76,9 @@ def test_a_box_names_its_class_by_key_or_by_name_and_one_with_neither_is_ignored
         (400, 400),
         [{"file": "a.png", "screen": "village", "world": "day", "boxes": boxes}],
     )
-    image, target, world, meta = ScreenFiles(folder, _CLASSES, (90, 160), scope="buildings")[0]
+    image, target, world, meta = ScreenFiles(
+        folder / "labels.json", folder / "frames", _CLASSES, (90, 160), scope="buildings"
+    )[0]
     assert image.shape == (3, 90, 160)
     assert target["labels"].tolist() == [1, 0, -1, -1]
     assert target["boxes"][0].tolist() == pytest.approx([0.25, 0.125, 0.5, 0.375])
@@ -72,7 +96,7 @@ def test_a_key_the_label_map_lacks_is_refused(tmp_path: Path) -> None:
         [{"file": "a.jpg", "screen": "battle", "world": "day", "boxes": boxes}],
     )
     with pytest.raises(KeyError, match="day/Mortar_1"):
-        ScreenFiles(folder, _CLASSES, (36, 64))
+        _files(folder)
 
 
 class _FixedRng:
@@ -90,7 +114,9 @@ def test_a_crop_moves_the_boxes_and_ignores_those_it_cuts_by_half(tmp_path: Path
         (100, 100),
         [{"file": "a.png", "screen": "village", "world": "day", "boxes": []}],
     )
-    screens = ScreenFiles(folder, _CLASSES, (100, 100), augment=True, zoom=2.0)
+    screens = ScreenFiles(
+        folder / "labels.json", folder / "frames", _CLASSES, (100, 100), augment=True, zoom=2.0
+    )
     image = Image.new("RGB", (100, 100))
     boxes = np.asarray([[10, 10, 30, 30], [40, 40, 60, 60], [80, 80, 90, 90]], np.float32)
     rng = _FixedRng([2.0, 0.0, 0.0])
@@ -114,21 +140,67 @@ def test_each_batch_takes_its_share_from_the_second_dataset() -> None:
     assert [len(b) for b in MixedBatches(10, 0, batch_size=4, second_share=0.3)] == [4, 4]
 
 
-def test_the_datamodule_refuses_a_folder_among_the_exams(coc_village_dir: Path) -> None:
-    """No exam is trained on or chooses a checkpoint."""
-    with pytest.raises(ValueError, match="never trained on"):
-        ScreenFileDataModule(
-            icons_dir=str(coc_village_dir / "art" / "icons" / "19.32.4"),
-            buildings_dir=str(coc_village_dir / "art" / "buildings" / "19.32.4"),
-            synthetic_dirs=[],
-            val_dir=str(coc_village_dir / "exams" / "villages"),
-            exams_dir=str(coc_village_dir / "exams"),
-        )
+def test_a_list_names_the_screens_its_labels_file_holds(tmp_path: Path) -> None:
+    """Only the listed screens are read, in the list's order, from the folder their `file` is relative to."""
+    screens = [
+        {"file": f"{k}.png", "screen": "village", "world": "day", "boxes": []} for k in range(3)
+    ]
+    folder = _write_labels(tmp_path, "set", (64, 36), screens, val=[2, 0])
+    listed = ScreenFiles(
+        folder / "labels.json", tmp_path, _CLASSES, (36, 64), only=folder / "val.txt"
+    )
+    assert [i["path"] for i in listed.items] == [
+        tmp_path / "raw" / "screens" / "set" / "2.png",
+        tmp_path / "raw" / "screens" / "set" / "0.png",
+    ]
+    (folder / "val.txt").write_text("raw/screens/set/missing.png\n", encoding="utf-8")
+    with pytest.raises(KeyError, match=r"missing\.png"):
+        ScreenFiles(folder / "labels.json", tmp_path, _CLASSES, (36, 64), only=folder / "val.txt")
+
+
+def _datamodule(
+    root: Path, synthetic_dirs: list[str], val_lists: list[str]
+) -> ScreenFileDataModule:
+    return ScreenFileDataModule(
+        icons_dir=str(root / "raw" / "art" / "icons" / "19.32.4"),
+        buildings_dir=str(root / "raw" / "art" / "buildings" / "19.32.4"),
+        data_root=str(root),
+        synthetic_dirs=synthetic_dirs,
+        val_lists=val_lists,
+        eval_dir=str(root / "eval"),
+    )
+
+
+def test_nothing_under_eval_is_trained_on_or_chooses_a_checkpoint(
+    coc_village_dir: Path, tmp_path: Path
+) -> None:
+    """A list or a synthetic set inside the test set is refused when the datamodule is made; a list naming a test screen is refused when it loads."""
+    eval_labels = coc_village_dir / "eval" / "villages" / "labels.json"
+    with pytest.raises(ValueError, match="trained on"):
+        _datamodule(coc_village_dir, [], [str(eval_labels.parent / "val.txt")])
+    with pytest.raises(ValueError, match="trained on"):
+        _datamodule(coc_village_dir, [str(eval_labels.parent)], [])
+    sneaky = _write_labels(
+        coc_village_dir / "labels_sneaky",
+        "set",
+        (1600, 900),
+        [{"file": "a.png", "screen": "village", "world": "day", "boxes": []}],
+    )
+    listed = json.loads((sneaky / "labels.json").read_text(encoding="utf-8"))
+    listed["screens"][0]["file"] = "eval/villages/frames/village.png"
+    (sneaky / "labels.json").write_text(json.dumps(listed), encoding="utf-8")
+    (sneaky / "val.txt").write_text("eval/villages/frames/village.png\n", encoding="utf-8")
+    empty = _write_set(tmp_path / "empty", (64, 36), [])
+    dm = _datamodule(
+        coc_village_dir, synthetic_dirs=[str(empty)], val_lists=[str(sneaky / "val.txt")]
+    )
+    with pytest.raises(ValueError, match="trained on"):
+        dm.setup()
 
 
 def test_an_exam_is_found_by_name_or_by_content(tmp_path: Path) -> None:
     """A screen that is an exam under another name, or shares an exam's name, is caught."""
-    exams = tmp_path / "exams" / "villages" / "frames"
+    exams = tmp_path / "eval" / "villages" / "frames"
     exams.mkdir(parents=True)
     Image.new("RGB", (32, 18), (1, 2, 3)).save(exams / "exam.png")
     scout = tmp_path / "scout"
@@ -136,7 +208,7 @@ def test_an_exam_is_found_by_name_or_by_content(tmp_path: Path) -> None:
     (scout / "copy.png").write_bytes((exams / "exam.png").read_bytes())
     Image.new("RGB", (32, 18), (9, 9, 9)).save(scout / "exam.png")
     Image.new("RGB", (32, 18), (4, 5, 6)).save(scout / "fresh.png")
-    found = exam_screens(sorted(scout.glob("*.png")), tmp_path / "exams")
+    found = exam_screens(sorted(scout.glob("*.png")), tmp_path / "eval")
     assert sorted(p.name for p in found) == ["copy.png", "exam.png"]
 
 
@@ -199,19 +271,33 @@ def test_confident_buildings_become_labels_and_the_rest_ignore_regions(tmp_path:
 
 
 def test_the_split_keeps_its_count_apart(tmp_path: Path) -> None:
-    """`val_count` screens go to val/, the rest to train/, each with its file."""
-    sources = {}
-    for k in range(5):
-        sources[f"{k}.png"] = tmp_path / f"{k}.png"
-        Image.new("RGB", (8, 8)).save(sources[f"{k}.png"])
-    screens = [{"file": f, "screen": "village", "world": "day", "boxes": []} for f in sources]
-    counts = write_split(screens, sources, tmp_path / "out", val_count=2, seed=0)
+    """`labels.json` holds every screen; `val.txt` lists `val_count` of them and `train.txt` the rest."""
+    screens = [
+        {"file": f"raw/screens/set/{k}.png", "screen": "village", "world": "day", "boxes": []}
+        for k in range(5)
+    ]
+    counts = write_split(screens, tmp_path / "out", val_count=2, seed=0)
     assert counts == {"val": 2, "train": 3}
-    val = json.loads((tmp_path / "out" / "val" / "labels.json").read_text(encoding="utf-8"))
-    train_ = json.loads((tmp_path / "out" / "train" / "labels.json").read_text(encoding="utf-8"))
-    names = {s["file"] for s in val["screens"]} | {s["file"] for s in train_["screens"]}
-    assert names == set(sources)
-    assert all((tmp_path / "out" / "val" / "frames" / s["file"]).is_file() for s in val["screens"])
+    listing = json.loads((tmp_path / "out" / "labels.json").read_text(encoding="utf-8"))
+    assert [s["file"] for s in listing["screens"]] == [s["file"] for s in screens]
+    val = (tmp_path / "out" / "val.txt").read_text(encoding="utf-8").splitlines()
+    train_ = (tmp_path / "out" / "train.txt").read_text(encoding="utf-8").splitlines()
+    assert len(val) == 2
+    assert sorted(val + train_) == sorted(s["file"] for s in screens)
+    assert not list((tmp_path / "out").rglob("*.png"))
+    # The lists name screens the way a datamodule reads them: relative to the data folder.
+    (tmp_path / "raw" / "screens" / "set").mkdir(parents=True)
+    for k in range(5):
+        Image.new("RGB", (8, 8)).save(tmp_path / "raw" / "screens" / "set" / f"{k}.png")
+    train_files = ScreenFiles(
+        tmp_path / "out" / "labels.json",
+        tmp_path,
+        _CLASSES,
+        (8, 8),
+        only=tmp_path / "out" / "train.txt",
+    )
+    assert len(train_files) == 3
+    assert all(item["path"].is_file() for item in train_files.items)
 
 
 def _compose(overrides: list[str], root: Path, out: Path) -> DictConfig:
@@ -268,13 +354,13 @@ def test_v2b_trains_on_files_and_chooses_on_real_screens(
         for k in range(3)
     ]
     _write_set(tmp_path / "synthetic" / "set-a", (1024, 576), synthetic)
-    _write_set(tmp_path / "pseudo" / "train", (1600, 900), real)
-    _write_set(tmp_path / "pseudo" / "val", (1600, 900), real[:2])
+    labels = _write_labels(tmp_path, "scout", (1600, 900), real, train=[0, 1, 2], val=[0, 1])
     overrides = [
         "experiment=village_v2b",
         f"data.synthetic_dirs=[{(tmp_path / 'synthetic' / 'set-a').as_posix()}]",
-        f"data.real_dir={(tmp_path / 'pseudo' / 'train').as_posix()}",
-        f"data.val_dir={(tmp_path / 'pseudo' / 'val').as_posix()}",
+        f"data.train_lists=[{(labels / 'train.txt').as_posix()}]",
+        f"data.val_lists=[{(labels / 'val.txt').as_posix()}]",
+        f"data.data_root={tmp_path.as_posix()}",
     ]
     out = tmp_path / "run"
     cfg = _compose(overrides, coc_village_dir, out)
@@ -298,3 +384,17 @@ def test_v2b_trains_on_files_and_chooses_on_real_screens(
     start = torch.load(last, map_location="cpu", weights_only=True)["state_dict"]
     weights = objects["model"].state_dict()
     assert all(torch.equal(weights[k], v) for k, v in start.items())
+
+
+def test_v2b_names_the_data_village_v2b_trained_on(tmp_path: Path) -> None:
+    """The dataset file selects the synthetic set and both lists of v2b, and a later version replaces them from the command line."""
+    cfg = _compose(["experiment=village_v2b"], tmp_path, tmp_path / "run")
+    assert [Path(d) for d in cfg.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261201_village_20k"
+    ]
+    labels = tmp_path / "labels" / "20261201_scout_pseudo-v1"
+    assert [Path(f) for f in cfg.data.train_lists] == [labels / "train.txt"]
+    assert [Path(f) for f in cfg.data.val_lists] == [labels / "val.txt"]
+    assert Path(cfg.data.eval_dir) == tmp_path / "eval"
+    other = _compose(["experiment=village_v2b", "data/dataset=v2b"], tmp_path, tmp_path / "run")
+    assert other.data.synthetic_dirs == cfg.data.synthetic_dirs

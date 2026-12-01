@@ -58,7 +58,7 @@ def test_a_set_holds_screens_at_the_input_size_with_every_box_named(
     assert boxes
     saved = json.loads((out / "set.json").read_text(encoding="utf-8"))
     assert saved["seed"] == 1
-    assert saved["data"]["icons_dir"] == "art/icons/19.32.4"
+    assert saved["data"]["icons_dir"] == "raw/art/icons/19.32.4"
     assert not (out / "progress.jsonl").exists()
 
 
