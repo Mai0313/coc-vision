@@ -5,9 +5,8 @@ defaults:
 buildings_dir: ${paths.coc_data_dir}/raw/art/buildings/19.32.4
 # labelled real village screens, scored only on buildings
 building_exams_dir: ${paths.coc_data_dir}/eval/villages
-# real day screens of different villages the shared HUD is cut from (the building test screens are left out)
+# real day screens of different villages the shared HUD is cut from (the building test screens are left out, and so is 20261129_scout_tests, ten of whose frames repeat eval screens)
 hud_dirs:
-  - ${paths.coc_data_dir}/raw/screens/20261129_scout_tests
   - ${paths.coc_data_dir}/raw/screens/20261130_scout_farming
   - ${paths.coc_data_dir}/raw/screens/20261201_scout_farming
   - ${paths.coc_data_dir}/raw/screens/20261201_scout_armies
