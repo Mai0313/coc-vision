@@ -404,6 +404,15 @@ def test_v2b_names_the_data_village_v2b_trained_on(tmp_path: Path) -> None:
     ]
     assert len(v3.data.train_lists) == 3
     assert len(v3.data.val_lists) == 3
+    v4 = _compose(["experiment=village_v4"], tmp_path, tmp_path / "run")
+    assert [Path(d) for d in v4.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261201_village_20k"
+    ]
+    assert len(v4.data.train_lists) == 3
+    assert len(v4.data.val_lists) == 3
+    assert v4.model.init_weights is None
+    assert v4.model.net.detail_fusion is True
+    assert v4.model.net.reparam_head is True
 
 
 def test_load_armies_reads_single_and_multi_army_batches(tmp_path: Path) -> None:

@@ -182,7 +182,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### 資料集版本
 
-`configs/data/dataset/<version>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<version>` 選用；`v2b.yaml` 是 village v2b 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張），`v3.yaml` 則改用三批 `pseudo-v2b` 偵查標註集（1,801 張訓練與 200 張驗證畫面，軍隊批附帶卡片列單位標註）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
+`configs/data/dataset/<version>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<version>` 選用；`v2b.yaml` 是 village v2b 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張），`v3.yaml` 則改用三批 `pseudo-v2b` 偵查標註集（1,801 張訓練與 200 張驗證畫面，軍隊批附帶卡片列單位標註），而 `v4.yaml` 改採 `v3` 重標的同批切分（`pseudo-v3`）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
 
 ### 資料從哪來
 
@@ -317,10 +317,13 @@ uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/che
 
 `experiment=village_v2a` 與 `experiment=village_v2b` 只從檔案訓練，不畫任何畫面：從每次執行在 `model.init_weights` 指定的 checkpoint 權重開始（`null` 則只從 ImageNet backbone 開始），並依資料集版本的 `val_lists` 上只算建築的 `val/right`（其標註建築在分數門檻下被找對的比例）保留 checkpoint。資料來自 `configs/data/dataset/<version>.yaml`（見[資料集版本](#%E8%B3%87%E6%96%99%E9%9B%86%E7%89%88%E6%9C%AC)）：`village_v2b` 是 `village_v2a` 搭配 `v2b`，後者另外讓 `train.txt` 的 450 張標註過的真實畫面佔每個 batch 的 `real_share`（0.3）。沒有類別的框在那裡什麼都不教，既不教有建築也不教沒有。訓練畫面在載入時加上劣化與色彩抖動，真實畫面另外隨機放大最多 `real_zoom`（1.25）倍；6 個 loader worker 以低於一般的優先權執行。不讀 `eval/` 底下的任何東西，兩者也都不跑測試步驟：測試集照上面用 `evaluate` 評分。
 
+`experiment=village_v4` 預設搭配 `model=detect_village_v4`（`mobilenetv4_conv_medium.e500_r256_in1k` 配合 stride-4 細節融合與結構重參數化雙分支頭），並在 `v4`（`pseudo-v3`）上從乾淨的 ImageNet 預訓練骨幹權重起步（`model.init_weights=null`）。透過 `model.net.backbone=<名稱>` 可切換任一 torchvision ResNet 或 `timm` 骨幹（匯出時會自動融合結構重參數化模組）。先前的 `v1`、`v2b`、`v3` checkpoint 在執行 `evaluate`、`predict`、`pseudo_label` 或 `export` 時加上 `model.net.decoupled=false` 仍可相容載入。
+
 ```bash
 uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
 uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # 資料集 v2b
 uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+uv run --no-sync train experiment=village_v4                                                               # 資料集 v4，全新骨幹起步
 ```
 
 輸入與解碼都和單位偵測器相同，只是每張輸出 300 列而不是 100 列（一座滿的基地有遠超過 100 棟建築），每列 631 個 logit。標籤對照先列單位再列建築：建築的項目有 `kind: building`、其 `class_id`、`levels` 與 `footprint`。每個建築類別都是 `day` 類別，所以在建築大師基地畫面上沒有任何一個能勝出。
