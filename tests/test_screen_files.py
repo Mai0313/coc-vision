@@ -735,3 +735,60 @@ def test_screen_file_datamodule_test_fallback_and_predict_without_exams(
         dm_empty.setup("test")
     dm_empty.setup("predict")
     assert len(dm_empty.predict_dataloader()) == 1
+
+
+def test_compact_screen_files_and_val_dataloader_workers(
+    tmp_path: Path, coc_village_dir: Path
+) -> None:
+    """`ScreenFiles` compact storage preserves exact items and `val_dataloader` uses zero workers."""
+    val_root = tmp_path / "val_data"
+    lbl_dir = _write_labels(
+        val_root,
+        "s1",
+        (64, 36),
+        [
+            {
+                "file": "v.png",
+                "screen": "village",
+                "world": "day",
+                "boxes": [{"box": [10, 5, 30, 20], "unit": "Cannon_3", "style": "3x3"}],
+            }
+        ],
+        val=[0],
+    )
+    train_ds = ScreenFiles(
+        lbl_dir / "labels.json", val_root, _CLASSES, (36, 64), augment=True, gpu_augment=True
+    )
+    assert len(train_ds) == 1
+    assert train_ds._styles is None
+    assert train_ds.items[0]["screen"] == "village"
+    tensor_a = train_ds[0][0]
+    tensor_b = train_ds[0][0]
+    # GPU augment mode skips CPU degrade/jitter, so unzoomed reads return clean pixels deterministically.
+    assert torch.equal(tensor_a, tensor_b)
+
+    cpu_ds = ScreenFiles(
+        lbl_dir / "labels.json", val_root, _CLASSES, (36, 64), augment=True, gpu_augment=False
+    )
+    assert cpu_ds[0][0].shape == (3, 36, 64)
+
+    synth_dir = _write_set(
+        val_root / "synth",
+        (64, 36),
+        [{"file": "a.jpg", "screen": "battle", "world": "day", "boxes": []}],
+    )
+    dm = ScreenFileDataModule(
+        icons_dir=str(coc_village_dir / "raw" / "art" / "icons" / "19.32.4"),
+        buildings_dir=str(coc_village_dir / "raw" / "art" / "buildings" / "19.32.4"),
+        data_root=str(val_root),
+        synthetic_dirs=[str(synth_dir)],
+        val_lists=[str(lbl_dir / "val.txt")],
+        image_size=(36, 64),
+        batch_size=1,
+        num_workers=2,
+    )
+    assert dm.gpu_augment is True
+    assert dm.num_workers == 2
+    dm.setup("validate")
+    assert dm.train_dataloader().num_workers == 2
+    assert dm.val_dataloader().num_workers == 0

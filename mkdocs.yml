@@ -31,6 +31,7 @@ nav:
               - components:
                   - box_metrics: Reference/coc_vision/models/components/box_metrics.md
                   - detect_net: Reference/coc_vision/models/components/detect_net.md
+                  - gpu_augment: Reference/coc_vision/models/components/gpu_augment.md
                   - simple_dense_net: Reference/coc_vision/models/components/simple_dense_net.md
               - detect_module: Reference/coc_vision/models/detect_module.md
               - mnist_module: Reference/coc_vision/models/mnist_module.md

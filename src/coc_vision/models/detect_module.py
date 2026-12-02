@@ -15,6 +15,7 @@ from torchmetrics import MaxMetric, MeanMetric
 from torchvision.ops import complete_box_iou_loss, generalized_box_iou_loss
 
 from coc_vision.models.components.box_metrics import Frame, score_frames
+from coc_vision.models.components.gpu_augment import degrade_and_jitter_batch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -438,6 +439,14 @@ class DetectLitModule(LightningModule):
         """Reset validation metrics so sanity-check results are not retained."""
         self.val_loss.reset()
         self.val_map_best.reset()
+
+    def on_after_batch_transfer(self, batch: Any, dataloader_idx: int) -> Any:  # noqa: ANN401
+        """Apply GPU batch degradations and color jitter during training when enabled on datamodule."""
+        if self._trainer is not None and self.trainer.training:
+            dm = getattr(self.trainer, "datamodule", None)
+            if getattr(dm, "gpu_augment", False):
+                batch = (degrade_and_jitter_batch(batch[0]), *batch[1:])
+        return batch
 
     def training_step(self, batch: Batch, batch_idx: int) -> torch.Tensor:
         """Perform a single training step.

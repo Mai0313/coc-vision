@@ -20,5 +20,6 @@ real_zoom: 1.25
 eval_dir: ${paths.coc_data_dir}/eval
 image_size: [576, 1024] # (height, width) of the network input
 batch_size: 32 # on one device: the batch mixing does not split across devices
-num_workers: 6 # each below normal priority
+num_workers: 2 # CPU decode workers (below normal priority); capture/jitter run as batched GPU ops
+gpu_augment: True
 pin_memory: True
