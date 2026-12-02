@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from typing import TYPE_CHECKING, Any
 from pathlib import Path
@@ -11,7 +12,7 @@ import torch
 from torch.nn import functional as F  # noqa: N812
 from lightning import LightningModule
 from torchmetrics import MaxMetric, MeanMetric
-from torchvision.ops import generalized_box_iou_loss
+from torchvision.ops import complete_box_iou_loss, generalized_box_iou_loss
 
 from coc_vision.models.components.box_metrics import Frame, score_frames
 
@@ -51,6 +52,9 @@ class DetectLitModule(LightningModule):
         box_weight: Weight of the box loss against the heatmap and class losses.
         type_loss_weight: Share of the class loss given to the building-type marginal cross-entropy; `0.0` keeps flat per-class cross-entropy only.
         min_sigma_scale: Minimum Gaussian sigma as a multiple of network stride (`8` px).
+        quality_focal: Whether to weight positive heatmap peaks by detached predicted box IoU (`0.5 + 0.5 * IoU`).
+        ciou_loss: Whether to use Complete IoU loss instead of Generalized IoU loss for box regression.
+        ema_decay: Exponential moving average decay for evaluation weights (`0.0` disables EMA).
         review_limit: Most screens on the review sheet.
         compile: Whether to compile `net` with `torch.compile` during fit setup.
         init_weights: A checkpoint of this module whose weights training starts from, or `None`; nothing else of it is taken, so the schedule starts over.
@@ -68,6 +72,9 @@ class DetectLitModule(LightningModule):
         box_weight: float = 2.0,
         type_loss_weight: float = 0.0,
         min_sigma_scale: float = 0.5,
+        quality_focal: bool = False,
+        ciou_loss: bool = False,
+        ema_decay: float = 0.0,
         review_limit: int = 30,
         compile: bool = False,  # noqa: A002
         init_weights: str | None = None,
@@ -93,7 +100,12 @@ class DetectLitModule(LightningModule):
         self.box_weight = box_weight
         self.type_loss_weight = type_loss_weight
         self.min_sigma_scale = min_sigma_scale
+        self.quality_focal = quality_focal
+        self.ciou_loss = ciou_loss
+        self.ema_decay = ema_decay
         self.review_limit = review_limit
+        self.__dict__["_ema"] = None
+        self.__dict__["_ema_updates"] = 0
         self.labels: dict[str, Any] | None = None
         self.register_buffer(
             "class_world", torch.zeros(num_classes, dtype=torch.long), persistent=False
@@ -173,9 +185,49 @@ class DetectLitModule(LightningModule):
         labels = getattr(datamodule, "labels", None)
         if labels is not None:
             self.set_labels(labels)
+        if self.ema_decay > 0.0 and stage == "fit":
+            ema = copy.deepcopy(self.net).eval()
+            ema.requires_grad_(False)
+            self.__dict__["_ema"] = ema
         if self._compile and stage == "fit":
             # Training and validation call `maps` and `decode` directly, past the module's `__call__`.
             self.net.maps = torch.compile(self.net.maps)
+
+    def on_fit_start(self) -> None:
+        """Initialize EMA weights at the start of training when enabled."""
+        if self.ema_decay > 0.0:
+            ema: DetectNet | None = self.__dict__.get("_ema")
+            if ema is None:
+                ema = copy.deepcopy(self.net).eval()
+            ema = ema.to(self.device)
+            ema.requires_grad_(False)
+            ema.load_state_dict(self.net.state_dict())
+            self.__dict__["_ema"] = ema
+            if (online := self.__dict__.pop("_restored_online_state", None)) is not None:
+                self.net.load_state_dict(online)
+                self.__dict__["_ema_updates"] = int(self.__dict__.pop("_restored_ema_updates", 0))
+            else:
+                self.__dict__["_ema_updates"] = 0
+
+    def _update_ema(self) -> None:
+        ema: DetectNet | None = self.__dict__.get("_ema")
+        if ema is None:
+            return
+        steps = int(self.__dict__.get("_ema_updates", 0)) + 1
+        self.__dict__["_ema_updates"] = steps
+        decay = min(self.ema_decay, (1.0 + steps) / (10.0 + steps))
+        with torch.no_grad():
+            for ep, sp in zip(ema.parameters(), self.net.parameters(), strict=True):
+                ep.mul_(decay).add_(sp.detach().to(dtype=ep.dtype), alpha=1.0 - decay)
+            for eb, sb in zip(ema.buffers(), self.net.buffers(), strict=True):
+                if eb.is_floating_point():
+                    eb.mul_(decay).add_(sb.detach().to(dtype=eb.dtype), alpha=1.0 - decay)
+                else:
+                    eb.copy_(sb)
+
+    def on_train_batch_end(self, outputs: Any, batch: Any, batch_idx: int) -> None:  # noqa: ANN401
+        """Update EMA parameters after each optimizer step."""
+        self._update_ema()
 
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         """Store the label map, with a description of the network's outputs, in the checkpoint.
@@ -183,6 +235,13 @@ class DetectLitModule(LightningModule):
         Args:
             checkpoint: The checkpoint dictionary being saved.
         """
+        if (ema := self.__dict__.get("_ema")) is not None and "state_dict" in checkpoint:
+            checkpoint["ema_online_state_dict"] = {
+                k: v.detach().cpu().clone() for k, v in self.net.state_dict().items()
+            }
+            checkpoint["ema_updates"] = int(self.__dict__.get("_ema_updates", 0))
+            for k, v in ema.state_dict().items():
+                checkpoint["state_dict"][f"net.{k}"] = v.detach().cpu().clone()
         if self.labels is not None:
             checkpoint["labels"] = {
                 **self.labels,
@@ -206,6 +265,9 @@ class DetectLitModule(LightningModule):
         if checkpoint.get("labels") is not None:
             labels = {k: v for k, v in checkpoint["labels"].items() if k != "output"}
             self.set_labels(labels)
+        if "ema_online_state_dict" in checkpoint:
+            self.__dict__["_restored_online_state"] = checkpoint["ema_online_state_dict"]
+            self.__dict__["_restored_ema_updates"] = int(checkpoint.get("ema_updates", 0))
 
     def _cls_loss(
         self, cls_logits_pos: torch.Tensor, cls_targets_pos: torch.Tensor, wgt: torch.Tensor
@@ -228,6 +290,41 @@ class DetectLitModule(LightningModule):
         ) - cls_logits_pos.logsumexp(-1)
         loss_type = (-log_type_p * wgt).sum() / wgt.sum()
         return (1.0 - self.type_loss_weight) * loss_cls + self.type_loss_weight * loss_type
+
+    def _heat_loss(  # noqa: PLR0913, PLR0917
+        self,
+        heat_logits: torch.Tensor,
+        box: torch.Tensor,
+        heat_t: torch.Tensor,
+        box_t: torch.Tensor,
+        ignore: torch.Tensor,
+        xs: torch.Tensor,
+        ys: torch.Tensor,
+    ) -> torch.Tensor:
+        p = heat_logits[:, 0].sigmoid().clamp(1e-4, 1 - 1e-4)
+        pos = heat_t == 1
+        neg = ~pos & ~ignore
+        neg_term = (torch.log(1 - p) * p**2 * (1 - heat_t) ** 4)[neg].sum()
+        if self.quality_focal and pos.any():
+            b, _, h, w = heat_logits.shape
+            gx = xs.view(1, 1, w).expand(b, h, w)[pos]
+            gy = ys.view(1, h, 1).expand(b, h, w)[pos]
+            sides = box.detach().permute(0, 2, 3, 1)[pos]
+            pred_pos = torch.stack(
+                (gx - sides[:, 0], gy - sides[:, 1], gx + sides[:, 2], gy + sides[:, 3]), dim=1
+            )
+            tgt_pos = box_t[pos]
+            lo = torch.maximum(pred_pos[:, :2], tgt_pos[:, :2])
+            hi = torch.minimum(pred_pos[:, 2:], tgt_pos[:, 2:])
+            inter = (hi - lo).clamp(min=0).prod(dim=1)
+            area_p = (pred_pos[:, 2:] - pred_pos[:, :2]).clamp(min=0).prod(dim=1)
+            area_t = (tgt_pos[:, 2:] - tgt_pos[:, :2]).clamp(min=0).prod(dim=1)
+            iou_pos = inter / (area_p + area_t - inter).clamp(min=1e-6)
+            q_pos = 0.5 + 0.5 * iou_pos
+            pos_term = (q_pos * (1.0 - p[pos]) * torch.log(p[pos])).sum()
+        else:
+            pos_term = (torch.log(p) * (1 - p) ** 2)[pos].sum()
+        return -(pos_term + neg_term) / pos.sum().clamp(min=1)
 
     def _loss(
         self, maps: Maps, targets: list[dict[str, torch.Tensor]], height: int, width: int
@@ -280,14 +377,7 @@ class DetectLitModule(LightningModule):
             box_t[i] = boxes[owner]
             cls_t[i] = labels[owner]
 
-        p = heat_logits[:, 0].sigmoid().clamp(1e-4, 1 - 1e-4)
-        pos = heat_t == 1
-        neg = ~pos & ~ignore
-        loss_heat = -(
-            (torch.log(p) * (1 - p) ** 2)[pos].sum()
-            + (torch.log(1 - p) * p**2 * (1 - heat_t) ** 4)[neg].sum()
-        ) / pos.sum().clamp(min=1)
-
+        loss_heat = self._heat_loss(heat_logits, box, heat_t, box_t, ignore, xs, ys)
         region = weight > 0
         if region.any():
             sides = box.permute(0, 2, 3, 1)[region]
@@ -297,9 +387,8 @@ class DetectLitModule(LightningModule):
                 (gx - sides[:, 0], gy - sides[:, 1], gx + sides[:, 2], gy + sides[:, 3]), dim=1
             )
             wgt = weight[region]
-            loss_box = (
-                generalized_box_iou_loss(pred, box_t[region], reduction="none") * wgt
-            ).sum() / wgt.sum()
+            box_loss_fn = complete_box_iou_loss if self.ciou_loss else generalized_box_iou_loss
+            loss_box = (box_loss_fn(pred, box_t[region], reduction="none") * wgt).sum() / wgt.sum()
             loss_cls = self._cls_loss(cls.permute(0, 2, 3, 1)[region], cls_t[region], wgt)
         else:
             loss_box = loss_cls = (box.sum() + cls.sum()) * 0
@@ -379,10 +468,11 @@ class DetectLitModule(LightningModule):
             batch_idx: Index of the current batch.
         """
         images, targets, _, _ = batch
-        maps = self.net.maps(images)
+        eval_net: DetectNet = self.__dict__.get("_ema") or self.net
+        maps = eval_net.maps(images)
         self.val_loss(self._loss(maps, targets, *images.shape[-2:])["loss"])
         self.log("val/loss", self.val_loss, on_step=False, on_epoch=True, prog_bar=True)
-        self._frames += self._frames_of(self.net.decode(maps, *images.shape[-2:]), batch)
+        self._frames += self._frames_of(eval_net.decode(maps, *images.shape[-2:]), batch)
 
     def on_validation_epoch_end(self) -> None:
         """Log the validation mAP at IoU 0.5, its best so far, and the share of boxes found right."""
