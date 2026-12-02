@@ -37,9 +37,10 @@ class ScreenFiles(Dataset["Sample"]):
         image_size: Output `(height, width)`.
         augment: Whether to degrade (blur, noise, compression) and colour-jitter each screen.
         zoom: Largest zoom of a random crop, which keeps the screen's shape; 1 crops nothing.
-        scope: The classes the labels cover (`units` or `buildings`), or `None` for both; scoring charges a screen only for those.
+        scope: The classes the labels cover (`units`, `buildings`, or `bubbles`), or `None` for all; scoring charges a screen only for those.
         only: A text file naming one screen's `file` per line, or `None` for every screen `labels` lists.
         eval_dir: The test set's folder, which no screen may lie in, or `None` for no check.
+        gpu_augment: Skip CPU `degrade` and `ColorJitter` so a GPU caller applies batched degradations after transfer.
 
     Raises:
         KeyError: If a box names a key the label map lacks, or `only` names a screen `labels` lacks.
@@ -57,12 +58,14 @@ class ScreenFiles(Dataset["Sample"]):
         scope: str | None = None,
         only: str | Path | None = None,
         eval_dir: str | Path | None = None,
+        gpu_augment: bool = False,
     ) -> None:
         self.root = Path(frames)
         self.image_size = (int(image_size[0]), int(image_size[1]))
         self.augment = augment
         self.zoom = float(zoom)
         self.scope = scope
+        self.gpu_augment = bool(gpu_augment)
         by_key = {c["key"]: i for i, c in enumerate(classes)}
         by_name = {(c["world"], c.get("class_id") or c["en"]): i for i, c in enumerate(classes)}
         listing = json.loads(Path(labels).read_text(encoding="utf-8"))["screens"]
@@ -73,35 +76,76 @@ class ScreenFiles(Dataset["Sample"]):
                 msg = f"{only} names screens {labels} does not list: {missing[:3]}"
                 raise KeyError(msg)
             listing = [by_file[n] for n in names]
-        self.items: list[dict[str, Any]] = []
-        for screen in listing:
-            box_labels = []
-            for b in screen["boxes"]:
-                if b.get("key") is not None:
-                    if b["key"] not in by_key:
-                        msg = f"{labels}: {b['key']} is not in the label map."
-                        raise KeyError(msg)
-                    box_labels.append(by_key[b["key"]])
-                else:
-                    box_labels.append(by_name.get((screen["world"], b["unit"]), -1))
-            self.items.append({
-                "path": self.root / screen["file"],
-                "boxes": np.asarray([b["box"] for b in screen["boxes"]], np.float32).reshape(-1, 4),
-                "labels": np.asarray(box_labels, np.int64),
-                "world": screen["world"],
-                "screen": screen["screen"],
-                "styles": [b["style"] for b in screen["boxes"]],
-            })
-        refuse_eval(eval_dir, {item["path"].parent for item in self.items})
+
+        # Store screen and box metadata in compact contiguous arrays instead of per-screen dicts to keep worker RAM small.
+        n_screens = len(listing)
+        n_boxes = sum(len(s["boxes"]) for s in listing)
+        self._files: list[str] = [""] * n_screens
+        self._screens: list[str] = [""] * n_screens
+        self._worlds = np.zeros(n_screens, dtype=np.uint8)
+        self._offsets = np.zeros(n_screens + 1, dtype=np.int32)
+        self._boxes = np.zeros((n_boxes, 4), dtype=np.float32)
+        self._labels = np.zeros(n_boxes, dtype=np.int16)
+        self._styles: list[list[str]] | None = None if augment else []
+
+        cursor = 0
+        folders: set[Path] = set()
+        for idx, screen in enumerate(listing):
+            file_rel = str(screen["file"])
+            self._files[idx] = file_rel
+            self._screens[idx] = str(screen["screen"])
+            self._worlds[idx] = WORLDS.index(screen["world"])
+            folders.add((self.root / file_rel).parent)
+            world_name = screen["world"]
+            raw_boxes = screen["boxes"]
+            end = cursor + len(raw_boxes)
+            self._offsets[idx + 1] = end
+            if raw_boxes:
+                self._boxes[cursor:end] = np.asarray([b["box"] for b in raw_boxes], np.float32)
+                box_labels = np.empty(len(raw_boxes), dtype=np.int16)
+                for k, b in enumerate(raw_boxes):
+                    if b.get("key") is not None:
+                        if b["key"] not in by_key:
+                            msg = f"{labels}: {b['key']} is not in the label map."
+                            raise KeyError(msg)
+                        box_labels[k] = by_key[b["key"]]
+                    else:
+                        box_labels[k] = by_name.get((world_name, b["unit"]), -1)
+                self._labels[cursor:end] = box_labels
+            if self._styles is not None:
+                self._styles.append([b["style"] for b in raw_boxes])
+            cursor = end
+        refuse_eval(eval_dir, folders)
         self._rng: np.random.Generator | None = None
         self._jitter = v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.25)
 
+    @property
+    def items(self) -> list[dict[str, Any]]:
+        """Materialize per-screen metadata dictionaries on demand."""
+        out: list[dict[str, Any]] = []
+        for idx, file_rel in enumerate(self._files):
+            lo, hi = int(self._offsets[idx]), int(self._offsets[idx + 1])
+            out.append({
+                "path": self.root / file_rel,
+                "boxes": self._boxes[lo:hi],
+                "labels": self._labels[lo:hi].astype(np.int64),
+                "world": WORLDS[int(self._worlds[idx])],
+                "screen": self._screens[idx],
+                "styles": self._styles[idx] if self._styles is not None else [],
+            })
+        return out
+
     def __len__(self) -> int:
         """Return the number of screens."""
-        return len(self.items)
+        return len(self._files)
 
     def _crop(
-        self, image: Image.Image, boxes: np.ndarray, labels: np.ndarray, rng: np.random.Generator
+        self,
+        image: Image.Image,
+        boxes: np.ndarray,
+        labels: np.ndarray,
+        rng: np.random.Generator,
+        out_size: tuple[int, int] | None = None,
     ) -> tuple[Image.Image, np.ndarray, np.ndarray]:
         """Cut a random window of the screen's shape, zoomed in by up to `zoom`, and move the boxes with it."""
         scale = rng.uniform(1.0, self.zoom)
@@ -109,7 +153,7 @@ class ScreenFiles(Dataset["Sample"]):
         cw, ch = w / scale, h / scale
         left, top = rng.uniform(0, w - cw), rng.uniform(0, h - ch)
         image = image.crop((round(left), round(top), round(left + cw), round(top + ch)))
-        image = image.resize((w, h), Image.Resampling.BILINEAR)
+        image = image.resize(out_size or (w, h), Image.Resampling.BILINEAR)
         moved = (boxes - [left, top, left, top]) * scale
         clipped = np.clip(moved, 0, [w, h, w, h])
         area = np.prod(moved[:, 2:] - moved[:, :2], axis=1)
@@ -128,32 +172,44 @@ class ScreenFiles(Dataset["Sample"]):
         Returns:
             `(image, target, world, meta)`, world being 0 for day and 1 for night.
         """
-        item = self.items[index]
-        boxes, labels = item["boxes"], item["labels"]
-        with Image.open(item["path"]) as im:
-            image = im.convert("RGB")
-        size = image.size
-        if self.augment:
-            if self._rng is None:
-                self._rng = np.random.default_rng(torch.initial_seed())
-            rng = self._rng
-            if self.zoom > 1:
-                image, boxes, labels = self._crop(image, boxes, labels, rng)
-            small = image.resize((self.image_size[1], self.image_size[0]), Image.Resampling.BILINEAR)
-            tensor = to_tensor(degrade(small, rng), self.image_size)
-            torch.manual_seed(int(rng.integers(2**31)))
-            tensor = self._jitter(tensor)
-        else:
-            tensor = to_tensor(image, self.image_size)
+        lo, hi = int(self._offsets[index]), int(self._offsets[index + 1])
+        boxes = self._boxes[lo:hi]
+        labels = self._labels[lo:hi].astype(np.int64)
+        path = self.root / self._files[index]
+        with Image.open(path) as im:
+            image = im if im.mode == "RGB" else im.convert("RGB")
+            size = image.size
+            if self.augment:
+                if self._rng is None:
+                    self._rng = np.random.default_rng(torch.initial_seed())
+                rng = self._rng
+                if self.zoom > 1:
+                    image, boxes, labels = self._crop(
+                        image, boxes, labels, rng, out_size=(self.image_size[1], self.image_size[0])
+                    )
+                if self.gpu_augment:
+                    tensor = to_tensor(image, self.image_size)
+                else:
+                    target_wh = (self.image_size[1], self.image_size[0])
+                    small = (
+                        image
+                        if image.size == target_wh
+                        else image.resize(target_wh, Image.Resampling.BILINEAR)
+                    )
+                    tensor = to_tensor(degrade(small, rng), self.image_size)
+                    torch.manual_seed(int(rng.integers(2**31)))
+                    tensor = self._jitter(tensor)
+            else:
+                tensor = to_tensor(image, self.image_size)
         meta = {
-            "id": item["path"].stem,
+            "id": path.stem,
             "size": size,
-            "path": str(item["path"]),
-            "screen": item["screen"],
-            "styles": item["styles"],
+            "path": str(path),
+            "screen": self._screens[index],
+            "styles": self._styles[index] if self._styles is not None else [],
             "scope": self.scope or "",
         }
-        return tensor, _target(boxes, labels, size), WORLDS.index(item["world"]), meta
+        return tensor, _target(boxes, labels, size), int(self._worlds[index]), meta
 
 
 class MixedBatches(Sampler[list[int]]):

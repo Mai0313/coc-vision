@@ -44,8 +44,11 @@ def to_tensor(img: Image.Image, image_size: Sequence[int]) -> torch.Tensor:
     Returns:
         A `(3, height, width)` float tensor.
     """
-    img = img.convert("RGB").resize((int(image_size[1]), int(image_size[0])), Image.Resampling.BILINEAR)
-    return torch.from_numpy(np.asarray(img, dtype=np.uint8).copy()).permute(2, 0, 1).float() / 255
+    target_size = (int(image_size[1]), int(image_size[0]))
+    rgb = img if img.mode == "RGB" else img.convert("RGB")
+    if rgb.size != target_size:
+        rgb = rgb.resize(target_size, Image.Resampling.BILINEAR)
+    return torch.from_numpy(np.asarray(rgb, dtype=np.uint8).copy()).permute(2, 0, 1).float() / 255
 
 
 def collate_screens(samples: Sequence[Sample]) -> Batch:

@@ -41,6 +41,7 @@ class ScreenFileDataModule(UnitIconDataModule):
         batch_size: Screens per batch; training runs on one device.
         num_workers: Loader worker processes, each below normal priority.
         pin_memory: Whether to pin memory in data loaders.
+        gpu_augment: Whether training runs image degradation and color jitter in batched GPU ops instead of CPU dataloader workers.
 
     Raises:
         ValueError: If a screen or a source lies inside `eval_dir`.
@@ -64,8 +65,9 @@ class ScreenFileDataModule(UnitIconDataModule):
         default_world: str = "day",
         image_size: Sequence[int] = (576, 1024),
         batch_size: int = 32,
-        num_workers: int = 6,
+        num_workers: int = 2,
         pin_memory: bool = False,
+        gpu_augment: bool = True,
     ) -> None:
         # Plain types before the hyperparameters are saved: a checkpoint holding OmegaConf containers does not load with `weights_only=True`.
         synthetic_dirs = [str(d) for d in synthetic_dirs]
@@ -92,6 +94,7 @@ class ScreenFileDataModule(UnitIconDataModule):
         self.train_lists = [Path(f) for f in train_lists]
         self.real_share = real_share
         self.real_zoom = real_zoom
+        self.gpu_augment = bool(gpu_augment)
         self.eval_dir = Path(eval_dir) if eval_dir else None
         refuse_eval(eval_dir, [*self.synthetic_dirs, *self.val_lists, *self.train_lists])
         self._sampler: MixedBatches | None = None
@@ -142,12 +145,20 @@ class ScreenFileDataModule(UnitIconDataModule):
                     self.image_size,
                     augment=True,
                     eval_dir=self.eval_dir,
+                    gpu_augment=self.gpu_augment,
                 )
                 for d in self.synthetic_dirs
             ])
             parts: list[Any] = [synthetic]
             if self.train_lists:
-                parts.append(self._listed(self.train_lists, augment=True, zoom=self.real_zoom))
+                parts.append(
+                    self._listed(
+                        self.train_lists,
+                        augment=True,
+                        zoom=self.real_zoom,
+                        gpu_augment=self.gpu_augment,
+                    )
+                )
             self.data_train = ConcatDataset(parts)
             self._sampler = MixedBatches(
                 len(synthetic),
@@ -207,4 +218,11 @@ class ScreenFileDataModule(UnitIconDataModule):
         if self.data_val is None:
             msg = "ScreenFileDataModule.setup() must be called before val_dataloader()."
             raise RuntimeError(msg)
-        return self._files_loader(self.data_val, batch_size=self.batch_size_per_device)
+        # Small validation splits do not benefit from persistent forked/spawned worker pools.
+        return DataLoader(
+            dataset=self.data_val,
+            batch_size=self.batch_size_per_device,
+            num_workers=0,
+            pin_memory=self.pin_memory,
+            collate_fn=collate_screens,
+        )
