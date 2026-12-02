@@ -4,14 +4,16 @@
 # uv run --no-sync evaluate ckpt_path=/path/to/ckpt.ckpt
 
 defaults:
-  - _self_
   - data: mnist # choose datamodule with `test_dataloader()` for evaluation
   - model: mnist
+  - callbacks: none
   - logger: null
   - trainer: default
   - paths: default
   - extras: default
   - hydra: default
+  - experiment: null
+  - _self_
 
   # optional local config for machine/user specific settings, excluded from version control
   - optional local: default

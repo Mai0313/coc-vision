@@ -18,7 +18,7 @@ import torch
 from coc_vision.utils import RankedLogger, setup_project_root
 from coc_vision.data.components.eval_guard import refuse_eval
 from coc_vision.data.components.screen_synth import BAND_TOP
-from coc_vision.data.components.card_datasets import to_tensor
+from coc_vision.data.components.unit_icon_datasets import to_tensor
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

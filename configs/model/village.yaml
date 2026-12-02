@@ -1,5 +1,5 @@
 defaults:
-  - detect
+  - unit_icons
 
 # 144 units and 487 home village building classes for game version 19.32.4; training checks it
 num_classes: 631

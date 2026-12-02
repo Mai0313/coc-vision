@@ -6,7 +6,7 @@
 
 </div>
 
-为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：战斗卡片分类器，以及在任何画面上找出单位图片与主村庄建筑（附等级）的检测器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
+为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：在任何画面上找出单位图片与主村庄建筑（附等级）的检测器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
 
 其他语言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -182,7 +182,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### 数据集版本
 
-`configs/data/dataset/<version>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<version>` 选用；`v2b.yaml` 是 village v2b 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`v3.yaml` 则改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注），而 `v4.yaml` 改采 `v3` 重标的同批切分（`pseudo-v3`）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
+`configs/data/dataset/<名称>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<名称>` 选用；`village_v2.yaml` 是 `village_v2` 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`village_v3.yaml` 改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注），而 `village_v4.yaml` 改采 `v3` 重标的同批切分（`pseudo-v3`）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
 
 ### 数据从哪来
 
@@ -211,48 +211,9 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 - **建筑摆放。** 占地有 1 x 1（城墙、小陷阱）、2 x 2、3 x 3 与 4 x 4 格。依占地前角由后往前绘制，并放在 44 格方形之内。
 - **尚未测量。** 建筑大师基地的镜头与地图大小，以及少数精灵（攻城工坊 1 级、炸弹塔 13 级）在游戏里是否同样偏离其占地中心至多半格。
 
-## 战斗卡片分类器
-
-模型识别一张战斗卡片是哪个单位，覆盖两座村庄：每个单位一类（游戏版本 19.32.4 共 144 类），英雄与其技能图标算同一类。训练只用由单位图标画出的合成卡片，测试则用从真实战斗画面切下、人工标注的卡片。这些数据是游戏本身的美术，只留在自己的机器上，绝不进入此仓库；checkpoint、导出的模型与由它们画出的检视图也一样。
-
-### 数据
-
-训练读取 `raw/art/icons/`（合成卡片）与 `raw/screens/20261130_scout_farming/`（它们后面的战场背景），并用 `eval/battle_cards/`（真实卡片）测试，见[数据格式](#%E6%95%B0%E6%8D%AE%E6%A0%BC%E5%BC%8F)。训练只需要 `raw/art/icons/`；没有 `eval/battle_cards/` 时改用合成卡片测试，没有那些画面时合成背景改为杂讯。`eval/` 底下的任何东西都不会当背景。
-
-### 训练
-
-```bash
-uv sync --extra cu132 --extra onnx --all-groups
-uv run --no-sync train experiment=cards
-```
-
-第一次运行会把 ResNet18 的 ImageNet 权重下载到 torch 的缓存，需要联网一次。合成卡片由 `data.num_workers` 个进程在 CPU 上绘制，训练速度取决于这一步，所以在 CPU 有余裕时尽量给多：默认 8 适合多数机器，下方约十分钟的那次训练在 24 核 CPU 上用 `data.num_workers=16`。张数与等级用系统字体绘制：Windows 的 Impact、Arial Black、Arial Bold、Segoe UI Black，或多数 Linux 上的 DejaVu Sans Bold，都不存在时改用 Pillow 自带字体。换成其他字体时，合成卡片会和训练现有模型时的 Windows 版本略有不同。
-
-在 RTX 5090 上一次训练约十分钟，并记录到 TensorBoard，可用 `uv run --no-sync tensorboard --logdir logs/train/runs` 实时观看。训练结束时会以最佳 checkpoint 在真实卡片上测试。该次运行的输出目录（`logs/train/runs/<time>/`）会有 checkpoint、`card_report.json`（整体与各单位的 top-1、top-3 准确率，以及混淆清单）与 `card_review.png`，后者列出真实类别概率最低的真实卡片（认错的排最前）与模型对每张的前三名猜测。
-
-### 评估
-
-对任一 checkpoint 生成同样的报告与检视图：
-
-```bash
-uv run --no-sync evaluate data=cards model=cards trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-```
-
-### 导出
-
-生成 `coc-cards.onnx` 与旁边的标签对照 `coc-cards.labels.json`，并检查 ONNX Runtime 与 PyTorch 在每张真实卡片上的答案一致：
-
-```bash
-uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,176,128] output_path=/path/to/coc-cards.onnx
-```
-
-### 使用模型
-
-ONNX 模型的输入是卡片切图（在 1600x900 战斗画面上以卡片中心左右各 56 px、y 735 到 888 切下），缩放到 128x176，以 RGB 除以 255 排成 `(batch, 3, 176, 128)`，输出每一类一个 logit。标签对照按输出顺序列出每一类的英文与中文名称、所属村庄（`world`）、游戏数据 id 与图标；取最高 logit 前，只保留画面上那座村庄的类别。
-
 ## 单位图标检测器
 
-检测器的输入是整张画面，输出画面上每个单位图片的框，各附单位（与分类器相同的类别与标签对照）与分数，不论游戏把图片画在哪里、画多大：战斗卡片列、军队编辑的卡片与小图、已保存的军队、增援窗口、聊天请求。不必先把图片切出来。它是单阶段、无 anchor 的网络：ResNet18 特征金字塔在 8 x 8 px 的格子上预测每一格是图片中心的可能性、围住它的框与单位。
+检测器的输入是整张画面，输出画面上每个单位图片的框，各附单位（游戏版本 19.32.4 共 144 类，英雄与其技能图标算同一类）与分数，不论游戏把图片画在哪里、画多大：战斗卡片列、军队编辑的卡片与小图、已保存的军队、增援窗口、聊天请求。不必先把图片切出来。它是单阶段、无 anchor 的网络：特征金字塔在 8 x 8 px 的格子上预测每一格是图片中心的可能性、围住它的框与单位。
 
 训练只用合成画面。十张里有六张是战斗画面，按游戏的排法放一列 1 到 14 张合成卡片（卡片间距 120 到 127 px，部队、援军部队、攻城机器、英雄、法术之间留较宽的间隔，卡片列滚动超出画面边缘时卡片被切掉，最后一张后面有空格）。其余是菜单：窗口与面板上排着格状或互相重叠成列的单位小图，宽 44 到 200 px，带着那些画面会加的标记（数量、等级徽章、信息按钮、人口或费用栏），有些变灰或半透明，旁边还有不含单位的诱饵小图与小徽章，代替英雄装备与宠物，一律不框。两种画面的背景战场都取自 `raw/screens/20261130_scout_farming/`。
 
@@ -270,23 +231,23 @@ data/coc/eval/menus/
 uv run --no-sync train experiment=unit_icons data.num_workers=24
 ```
 
-训练速度同样取决于画面的绘制，所以在 CPU 有余裕时尽量多给加载进程。训练结束时会以最佳 checkpoint 在真实画面上测试，该次运行的输出目录会有 `detect_report.json` 与 `detect_review.png`。报告包含 IoU 0.5 的 mAP；找到且单位正确、找到但单位错误、漏掉的图片数；没有单位图片却框出的数量；按画面种类的同样数字，以及按图片样式的正确、错误、漏掉数；各单位的计数；以及每个错误所在的画面与框。检视图把错误最多的画面排最前，裁到其框的范围并画出每个框：绿色正确，红色单位错误（附正确单位），橙色该处没有单位，蓝色碰到画面左右边缘而该处没有标注的框（标注不含被画面切掉的卡片，所以另计而不算错误），洋红色漏掉的图片。
+训练速度取决于画面的绘制，所以在 CPU 有余裕时尽量多给加载进程。张数与等级用系统字体绘制（Windows 的 Impact、Arial Black、Arial Bold、Segoe UI Black，或 Linux 上的 DejaVu Sans Bold，都不存在时改用 Pillow 自带字体）。训练结束时会以最佳 checkpoint 在真实画面上测试，该次运行的输出目录会有 `detect_report.json` 与 `detect_review.png`。报告包含 IoU 0.5 的 mAP；找到且单位正确、找到但单位错误、漏掉的图片数；没有单位图片却框出的数量；按画面种类的同样数字，以及按图片样式的正确、错误、漏掉数；各单位的计数；以及每个错误所在的画面与框。检视图把错误最多的画面排最前，裁到其框的范围并画出每个框：绿色正确，红色单位错误（附正确单位），橙色该处没有单位，蓝色碰到画面左右边缘而该处没有标注的框（标注不含被画面切掉的卡片，所以另计而不算错误），洋红色漏掉的图片。
 
 ### 评估与推理
 
 ```bash
-uv run --no-sync evaluate data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync evaluate experiment=unit_icons trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=unit_icons trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
 ```
 
 `predict` 读取 `data.predict_dir` 里的每张 PNG、JPEG 或 WebP 画面（省略时读标注好的战斗画面），把每张画上框与单位名称后写到该次运行输出目录的 `predictions/` 下，并把所有框写成 `detections.json`：每张画面的名称、村庄、尺寸与检测结果（画面像素坐标的框、类别索引、key、英文名称与分数），由强到弱排列。画面的村庄取自画面旁的 `worlds.tsv`（不含扩展名的文件名、一个 tab、`day` 或 `night`）；没列出的画面当作 `data.default_world`，未设置时为 `day`。
 
 ### 导出
 
-生成 `coc-unit-icons.onnx` 与其标签对照，并检查 ONNX Runtime 与 PyTorch 在每张真实画面上一致：
+生成 `coc-unit-icons.onnx` 与其标签对照，并检查 ONNX Runtime 与 PyTorch 在每张真实画面上一致（`export` 会自动从实验配置推导 `input_shape` 与 `output_names`）：
 
 ```bash
-uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-unit-icons.onnx
+uv run --no-sync export experiment=unit_icons ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-unit-icons.onnx
 ```
 
 ### 使用检测器
@@ -309,21 +270,19 @@ uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoi
 测试仍用单位测试画面，每张画面只对单位图片计分；也用 `eval/villages/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
 
 ```bash
-uv run --no-sync train experiment=village
-uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v4
+uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` 与 `experiment=village_v2b` 只从文件训练，不画任何画面：从每次运行在 `model.init_weights` 指定的 checkpoint 权重开始（`null` 则只从 ImageNet backbone 开始），并依数据集版本的 `val_lists` 上只算建筑的 `val/right`（其标注建筑在分数门槛下被找对的比例）保留 checkpoint。数据来自 `configs/data/dataset/<version>.yaml`（见[数据集版本](#%E6%95%B0%E6%8D%AE%E9%9B%86%E7%89%88%E6%9C%AC)）：`village_v2b` 是 `village_v2a` 搭配 `v2b`，后者另外让 `train.txt` 的 450 张标注过的真实画面占每个 batch 的 `real_share`（0.3）。没有类别的框在那里什么都不教，既不教有建筑也不教没有。训练画面在加载时加上劣化与色彩抖动，真实画面另外随机放大最多 `real_zoom`（1.25）倍；6 个 loader worker 以低于一般的优先权运行。不读 `eval/` 底下的任何东西，两者也都不跑测试步骤：测试集照上面用 `evaluate` 评分。
-
-`experiment=village_v4` 默认搭配 `model=detect_village_v4`（`mobilenetv4_conv_medium.e500_r256_in1k` 配合 stride-4 细节融合与结构重参数化双分支头），并在 `v4`（`pseudo-v3`）上从干净的 ImageNet 预训练骨干权重起步（`model.init_weights=null`）。通过 `model.net.backbone=<名称>` 可切换任一 torchvision ResNet 或 `timm` 骨干（导出时会自动融合结构重参数化模块）。先前的 `v1`、`v2b`、`v3` checkpoint 在执行 `evaluate`、`predict`、`pseudo_label` 或 `export` 时加上 `model.net.decoupled=false` 仍可兼容加载。
+每一代的完整配置集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任务基础文件（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成画面训练；`village_v2`、`village_v3` 与 `village_v4` 改从合成集与伪标注真实画面读文件训练（配置位于 `configs/data/dataset/village_v*.yaml`，每个 batch 混入 `real_share` 0.3 的真实画面、劣化与色彩抖动及最多 `real_zoom` 1.25 倍缩放；6 个 loader worker 以低于一般优先权运行），不读取 `eval/`，只依验证清单上建筑的 `val/right` 挑选 checkpoint。目前主力 `village_v4` 采用 `mobilenetv4_conv_medium.e500_r256_in1k` 搭配 stride-4 细节融合与结构重参数化双分支头（`CoC-RepNet`），从干净 ImageNet 预训练权重从头训练（`model.init_weights=null`）于 `pseudo-v3`（`data/dataset=village_v4`）。较早的 `village_v1`–`village_v3` 均在各自的 `experiment=village_v*` 内记录耦合 FPN 头（`model.net.decoupled=false`）。
 
 ```bash
-uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # 数据集 v2b
-uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v4                                                               # 数据集 v4，全新骨干起步
+uv run --no-sync train experiment=village_v1                                                # 纯合成初代
+uv run --no-sync train experiment=village_v2 model.init_weights=/path/to/v1/checkpoint.ckpt # 合成 + pseudo-v1
+uv run --no-sync train experiment=village_v3 model.init_weights=/path/to/v2/checkpoint.ckpt # 合成 + pseudo-v2b
+uv run --no-sync train experiment=village_v4                                                # 数据集 village_v4，全新骨干从头训练
 ```
 
 输入与解码都和单位检测器相同，只是每张输出 300 行而不是 100 行（一座满的基地有远超过 100 栋建筑），每行 631 个 logit。标签对照先列单位再列建筑：建筑的条目有 `kind: building`、其 `class_id`、`levels` 与 `footprint`。每个建筑类别都是 `day` 类别，所以在建筑大师基地画面上没有任何一个能胜出。
@@ -346,29 +305,28 @@ uv run --no-sync train experiment=village_v4                                    
     uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **用 checkpoint 标注真实画面**到 `labels/<YYYYMMDD>_<来源>_<标注者>/`，由 `train.txt` 与 `val.txt` 列出两部分的画面：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片列 `[0, 728, 1600, 900]`，成为不计分的框（文件夹带有 `army.json` / `armies.json` 时可加 `army=true` 改为标注卡片列里非边缘的单位）；同时是测试画面的画面会被拒绝。第一个 checkpoint 来自训练时边画画面的 `train experiment=village`。
+4. **用 checkpoint 标注真实画面**到 `labels/<YYYYMMDD>_<来源>_<标注者>/`，由 `train.txt` 与 `val.txt` 列出两部分的画面：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片列 `[0, 728, 1600, 900]`，成为不计分的框（文件夹带有 `army.json` / `armies.json` 时可加 `army=true` 改为标注卡片列里非边缘的单位）；同时是测试画面的画面会被拒绝。执行时传入对应标注用 checkpoint 的 `experiment=village_v*`：
 
     ```bash
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
+    uv run --no-sync pseudo_label experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt name=20261202_scout_pseudo-v4 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
-5. 在 `configs/data/dataset/<version>.yaml` **指定数据**（合成集、训练清单与验证清单），如 `v2b.yaml`，然后在上面**训练** `village_v2a` 或 `village_v2b`。两者都跑完 8 个 epoch，写出 `checkpoints/epoch_<n>.ckpt`（在该版本验证清单上 `val/right` 最好的 epoch）与 `checkpoints/last.ckpt`。验证标注就是标注用 checkpoint 自己有把握的检测，所以那个 checkpoint 在 `val/right` 上约为 1.0，它漏掉的建筑在那里不算分，只有测试集看得到：
+5. 在 `configs/data/dataset/<名称>.yaml` **指定数据**（合成集、训练清单与验证清单），例如 `village_v4.yaml`，然后在上面**训练**对应的 `experiment=village_v*`（换代一律从 `model.init_weights=null` 从头训练）。验证标注就是标注用 checkpoint 自己有把握的检测，所以只有在测试集上看得出突破：
 
     ```bash
-    uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+    uv run --no-sync train experiment=village_v4
     ```
 
 6. **为测试集评分**（`eval/battle_cards/`、`eval/menus/`、`eval/villages/`），前面任何一步都不读它们。运行会写出 `detect_report.json`（在 `model.score_threshold`（0.7）下的计数，分类别、分占地大小、也分建筑种类）与 `detect_review.png`；加上 `model.score_threshold=0.3` 则改在 0.3 计数：
 
     ```bash
-    uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt
+    uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoints/epoch_009.ckpt
     ```
 
 7. **导出** ONNX，标签对照写在旁边的 `<名称>.labels.json`：
 
     ```bash
-    uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoints/epoch_005.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+    uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoints/epoch_009.ckpt output_path=/path/to/coc-village.onnx
     ```
 
 ## 运行训练

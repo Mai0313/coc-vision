@@ -11,11 +11,11 @@ import torchvision
 from torchvision.ops import FeaturePyramidNetwork
 from torchvision.models._utils import IntermediateLayerGetter
 
-from coc_vision.models.components.card_net import IMAGENET_STD, IMAGENET_MEAN
-
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
 Maps = tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 _TORCHVISION_RESNETS = frozenset({
@@ -242,6 +242,7 @@ class DetectNet(nn.Module):
     """
 
     stride = 8
+    output_names: tuple[str, str, str] = ("boxes", "scores", "class_logits")
     mean: torch.Tensor
     std: torch.Tensor
 

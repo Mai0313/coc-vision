@@ -19,7 +19,6 @@ from coc_vision.data.components.screen_synth import (
     ScreenConfig,
     ScreenRenderer,
 )
-from coc_vision.data.components.card_datasets import WORLDS, to_tensor
 from coc_vision.data.components.village_synth import VillageConfig, VillageRenderer
 
 if TYPE_CHECKING:
@@ -28,9 +27,25 @@ if TYPE_CHECKING:
     from coc_vision.data.components.units import Unit
     from coc_vision.data.components.village_synth import Building
 
+WORLDS = ("day", "night")
+
 # `(image, target, world, meta)`: the target holds `boxes` as `(n, 4)` `x1, y1, x2, y2` in [0, 1] of the screen and `labels` as `(n,)` class indices (-1 for a box no prediction is charged for); meta holds the screen's `id`, its original `size`, for files its `path`, and for labelled screens the kind of `screen`, each box's picture `styles` and the `scope` of classes the labels cover (`units` or `buildings`).
 Sample = tuple[torch.Tensor, dict[str, torch.Tensor], int, dict[str, Any]]
 Batch = tuple[torch.Tensor, list[dict[str, torch.Tensor]], torch.Tensor, list[dict[str, Any]]]
+
+
+def to_tensor(img: Image.Image, image_size: Sequence[int]) -> torch.Tensor:
+    """Resize an RGB picture to `(height, width)` and return it as a float tensor in [0, 1].
+
+    Args:
+        img: An RGB picture.
+        image_size: Target `(height, width)`.
+
+    Returns:
+        A `(3, height, width)` float tensor.
+    """
+    img = img.convert("RGB").resize((int(image_size[1]), int(image_size[0])), Image.Resampling.BILINEAR)
+    return torch.from_numpy(np.asarray(img, dtype=np.uint8).copy()).permute(2, 0, 1).float() / 255
 
 
 def collate_screens(samples: Sequence[Sample]) -> Batch:

@@ -5,7 +5,7 @@
 
 defaults:
   - override /data: unit_icons
-  - override /model: detect
+  - override /model: unit_icons
   - override /callbacks: default
   - override /trainer: gpu
   # watch a run live with `uv run --no-sync tensorboard --logdir logs/train/runs`

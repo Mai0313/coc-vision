@@ -7,13 +7,17 @@
 # trtexec --onnx=model.onnx --saveEngine=model.engine --fp16
 
 defaults:
-  - _self_
   - model: mnist
   # optional datamodule whose test set replaces the random inputs of the parity check
   - data: null
+  - callbacks: none
+  - logger: null
+  - trainer: default
   - paths: default
   - extras: default
   - hydra: default
+  - experiment: null
+  - _self_
 
   # optional local config for machine/user specific settings, excluded from version control
   - optional local: default

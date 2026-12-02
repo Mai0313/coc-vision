@@ -1,0 +1,14 @@
+# @package _global_
+
+# Third-generation village detector on pseudo-v2b labels (legacy coupled FPN head):
+# uv run --no-sync train experiment=village_v3 model.init_weights=/path/to/v2/checkpoint.ckpt
+
+defaults:
+  - village_v2
+  - override /data/dataset: village_v3
+
+tags: ["village", "v3"]
+
+model:
+  optimizer:
+    lr: 0.0002

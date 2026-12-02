@@ -1,0 +1,46 @@
+# @package _global_
+
+# Second-generation village detector on synthetic + pseudo-v1 scout labels (legacy coupled FPN head):
+# uv run --no-sync train experiment=village_v2 model.init_weights=/path/to/v1/checkpoint.ckpt
+
+defaults:
+  - override /data: village_files
+  - override /data/dataset: village_v2
+  - override /model: village
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["village", "v2"]
+
+seed: 12345
+
+model:
+  # Checkpoint whose weights training starts from, or null for the ImageNet backbone alone.
+  init_weights: null
+  optimizer:
+    lr: 0.0003
+  label_smoothing: 0.1
+  net:
+    decoupled: false
+
+trainer:
+  min_epochs: 1
+  max_epochs: 8
+  precision: bf16-mixed
+
+# Validation labels are the labelling checkpoint's own confident detections, so val/right tracks agreement without early stopping; score test exams via `evaluate experiment=village_v2 ckpt_path=...`.
+callbacks:
+  model_checkpoint:
+    monitor: "val/right"
+    mode: "max"
+  early_stopping: null
+
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "village"
+  aim:
+    experiment: "village"

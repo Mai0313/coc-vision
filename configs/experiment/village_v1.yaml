@@ -1,18 +1,23 @@
 # @package _global_
 
-# to train the detector on unit pictures and home village buildings on the GPU:
-# uv run --no-sync train experiment=village
+# First-generation synthetic village detector (coupled FPN head, ResNet-18):
+# uv run --no-sync train experiment=village_v1
 
 defaults:
   - override /data: village
-  - override /model: detect_village
+  - override /model: village
   - override /callbacks: default
   - override /trainer: gpu
   - override /logger: [csv, tensorboard]
 
-tags: ["village", "resnet18"]
+tags: ["village", "v1"]
 
 seed: 12345
+
+model:
+  label_smoothing: 0.1
+  net:
+    decoupled: false
 
 trainer:
   min_epochs: 1

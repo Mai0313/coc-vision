@@ -71,7 +71,7 @@ def test_unit_icon_detector_train_evaluate_predict_export(
     eval_dir = tmp_path / "eval"
     cfg_eval = _compose(
         "eval.yaml",
-        ["data=unit_icons", "model=detect", f"ckpt_path={ckpt}"],
+        ["data=unit_icons", "model=unit_icons", f"ckpt_path={ckpt}"],
         coc_screens_dir,
         eval_dir,
     )
@@ -82,7 +82,7 @@ def test_unit_icon_detector_train_evaluate_predict_export(
     predict_dir = tmp_path / "predict"
     cfg_predict = _compose(
         "predict.yaml",
-        ["data=unit_icons", "model=detect", f"ckpt_path={ckpt}"],
+        ["data=unit_icons", "model=unit_icons", f"ckpt_path={ckpt}"],
         coc_screens_dir,
         predict_dir,
     )
@@ -101,16 +101,7 @@ def test_unit_icon_detector_train_evaluate_predict_export(
 
     export_dir = tmp_path / "export"
     cfg_export = _compose(
-        "export.yaml",
-        [
-            "data=unit_icons",
-            "model=detect",
-            f"ckpt_path={ckpt}",
-            "input_shape=[1,3,160,288]",
-            "output_names=[boxes,scores,class_logits]",
-        ],
-        coc_screens_dir,
-        export_dir,
+        "export.yaml", ["experiment=unit_icons", f"ckpt_path={ckpt}"], coc_screens_dir, export_dir
     )
     with open_dict(cfg_export):
         cfg_export.output_path = str(export_dir / "detect.onnx")
@@ -135,7 +126,7 @@ def test_village_detector_trains_on_villages_and_scores_buildings_apart(
     pytest.importorskip("onnxscript")
     pytest.importorskip("onnxruntime")
 
-    cfg = _compose("train.yaml", ["experiment=village"], coc_village_dir, tmp_path)
+    cfg = _compose("train.yaml", ["experiment=village_v1"], coc_village_dir, tmp_path)
     with open_dict(cfg):
         cfg.model.num_classes = 14
     HydraConfig().set_config(cfg)
@@ -149,13 +140,7 @@ def test_village_detector_trains_on_villages_and_scores_buildings_apart(
     export_dir = tmp_path / "export"
     cfg_export = _compose(
         "export.yaml",
-        [
-            "data=village",
-            "model=detect_village",
-            f"ckpt_path={tmp_path / 'checkpoints' / 'last.ckpt'}",
-            "input_shape=[1,3,160,288]",
-            "output_names=[boxes,scores,class_logits]",
-        ],
+        ["experiment=village_v1", f"ckpt_path={tmp_path / 'checkpoints' / 'last.ckpt'}"],
         coc_village_dir,
         export_dir,
     )

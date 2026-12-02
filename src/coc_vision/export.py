@@ -194,6 +194,24 @@ def _write_labels(model: LightningModule, output_path: Path) -> Path | None:
     return labels_path
 
 
+def _resolve_io_spec(
+    cfg: DictConfig, export_module: nn.Module
+) -> tuple[tuple[int, ...], list[str]]:
+    """Derive ONNX input shape and output names from config defaults and module metadata."""
+    input_shape = tuple(int(d) for d in cfg.input_shape)
+    if (
+        input_shape == (1, 1, 28, 28)
+        and cfg.get("data")
+        and cfg.data.get("image_size") is not None
+    ):
+        input_shape = (1, 3, int(cfg.data.image_size[0]), int(cfg.data.image_size[1]))
+    output_names = list(cfg.output_names)
+    module_outputs = getattr(export_module, "output_names", None)
+    if output_names == ["output"] and isinstance(module_outputs, tuple | list):
+        output_names = [str(name) for name in module_outputs]
+    return input_shape, output_names
+
+
 @task_wrapper
 def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     """Export a Lightning checkpoint to ONNX and optionally verify numerical parity.
@@ -234,7 +252,7 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     export_module.eval()
     export_module = reparameterize_model(export_module, inplace=False).eval()
 
-    input_shape = tuple(int(d) for d in cfg.input_shape)
+    input_shape, output_names = _resolve_io_spec(cfg, export_module)
     dummy_input = torch.randn(*input_shape)
 
     output_path = Path(cfg.output_path)
@@ -243,7 +261,6 @@ def export(cfg: DictConfig) -> tuple[dict[str, Any], dict[str, Any]]:
     dynamic_batch = bool(cfg.get("dynamic_batch", True))
     dynamic_shapes = ({0: torch.export.Dim.DYNAMIC},) if dynamic_batch else None
     input_names = list(cfg.input_names)
-    output_names = list(cfg.output_names)
     opset_version = int(cfg.opset_version)
 
     log.info(f"Exporting ONNX model to <{output_path}> (opset={opset_version})")
