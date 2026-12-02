@@ -278,3 +278,89 @@ def test_type_loss_and_sigma_floor_lower_loss_over_steps() -> None:
         optimizer.step()
         losses.append(float(loss["loss"]))
     assert losses[-1] < losses[0]
+
+
+def test_quality_focal_ciou_and_ema_save_smoothed_weights() -> None:
+    """`quality_focal`, `ciou_loss`, and `ema_decay` update EMA and restore both EMA and online weights cleanly."""
+    torch.manual_seed(0)
+    net = DetectNet(num_classes=3, pretrained=False, detail_fusion=True, reparam_head=True)
+    module = DetectLitModule(
+        net=net,
+        optimizer=torch.optim.Adam,
+        scheduler=None,
+        num_classes=3,
+        quality_focal=True,
+        ciou_loss=True,
+        ema_decay=0.9,
+        type_loss_weight=0.35,
+        min_sigma_scale=0.75,
+        label_smoothing=0.01,
+    ).train()
+    module.set_labels(_VILLAGE_LABELS)
+    module.setup("fit")
+    module.on_fit_start()
+    ema = module.__dict__["_ema"]
+    assert ema is not None
+    assert "net" in {k.split(".")[0] for k in module.state_dict()}
+    assert "_ema" not in dict(module.named_modules())
+
+    images = torch.rand(2, 3, 64, 96)
+    targets = [
+        {"boxes": torch.tensor([[0.1, 0.4, 0.4, 0.9]]), "labels": torch.tensor([1])},
+        {"boxes": torch.tensor([[0.5, 0.2, 0.9, 0.8]]), "labels": torch.tensor([2])},
+    ]
+    optimizer = torch.optim.Adam(module.parameters(), lr=1e-3)
+    losses = []
+    for step in range(8):
+        loss = module._loss(module.net.maps(images), targets, 64, 96)
+        assert all(torch.isfinite(v) for v in loss.values())
+        optimizer.zero_grad()
+        loss["loss"].backward()
+        optimizer.step()
+        module.on_train_batch_end(None, None, step)
+        losses.append(float(loss["loss"]))
+    assert losses[-1] < losses[0]
+    assert module.__dict__["_ema_updates"] == 8
+
+    # Saved checkpoint puts EMA weights in `net.*` while keeping online weights for resume.
+    assert module.net.heat.bias is not None
+    with torch.no_grad():
+        module.net.heat.bias.fill_(9.0)
+    ckpt: dict[str, Any] = {
+        "state_dict": {f"net.{k}": v.clone() for k, v in module.net.state_dict().items()}
+    }
+    module.on_save_checkpoint(ckpt)
+    assert torch.allclose(ckpt["state_dict"]["net.heat.bias"], ema.heat.bias)
+    assert float(ckpt["state_dict"]["net.heat.bias"].item()) != 9.0
+
+    # Post-fit evaluation helpers prefer `_ema`, and loading another checkpoint clears stale `_ema`.
+    assert module._eval_net() is ema
+    module.on_load_checkpoint(ckpt)
+    assert module.__dict__["_ema"] is None
+    assert module._eval_net() is module.net
+
+    # Resuming `fit` restores EMA into `_ema`, online weights into `net`, and `_ema_updates`.
+    resumed = DetectLitModule(
+        net=DetectNet(num_classes=3, pretrained=False, detail_fusion=True, reparam_head=True),
+        optimizer=torch.optim.Adam,
+        scheduler=None,
+        num_classes=3,
+        quality_focal=True,
+        ciou_loss=True,
+        ema_decay=0.9,
+        type_loss_weight=0.35,
+        min_sigma_scale=0.75,
+        label_smoothing=0.01,
+    )
+    resumed.setup("fit")
+    resumed.on_load_checkpoint(ckpt)
+    assert resumed.__dict__["_ema"] is None
+    resumed.load_state_dict(ckpt["state_dict"], strict=True)
+    resumed.on_fit_start()
+    resumed_ema = resumed.__dict__["_ema"]
+    assert resumed_ema is not None
+    assert resumed._eval_net() is resumed_ema
+    assert torch.allclose(resumed_ema.heat.bias, ema.heat.bias)
+    assert resumed.net.heat.bias is not None
+    assert float(resumed.net.heat.bias.item()) == pytest.approx(9.0)
+    assert resumed.__dict__["_ema_updates"] == 8

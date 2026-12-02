@@ -34,6 +34,9 @@ label_smoothing: 0.02
 box_weight: 2.0
 type_loss_weight: 0.0
 min_sigma_scale: 0.5
+quality_focal: false
+ciou_loss: false
+ema_decay: 0.0
 review_limit: 30
 
 # compile model for faster training with pytorch 2.0

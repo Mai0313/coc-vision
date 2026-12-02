@@ -422,15 +422,69 @@ def test_village_experiments_bind_matching_datasets_and_task_defaults(tmp_path: 
     assert v4.model.net.detail_fusion is True
     assert v4.model.net.reparam_head is True
 
+    v5 = _compose(["experiment=village_v5"], tmp_path, tmp_path / "run")
+    assert [Path(d) for d in v5.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261201_village_20k"
+    ]
+    assert len(v5.data.train_lists) == 3
+    assert len(v5.data.val_lists) == 3
+    assert v5.data.real_share == pytest.approx(0.45)
+    assert v5.model.quality_focal is True
+    assert v5.model.ciou_loss is True
+    assert v5.model.ema_decay == pytest.approx(0.999)
+
+    for cfg_name in ("eval.yaml", "export.yaml", "predict.yaml", "pseudo_label.yaml"):
+        GlobalHydra.instance().clear()
+        with initialize(config_path="../configs"):
+            composed = compose(
+                config_name=cfg_name, overrides=["experiment=village_v5", "ckpt_path=x.ckpt"]
+            )
+        assert composed.model.quality_focal is True
+        assert composed.model.ciou_loss is True
+        assert composed.model.ema_decay == pytest.approx(0.999)
+        assert composed.model.net.detail_fusion is True
+
     GlobalHydra.instance().clear()
     with initialize(config_path="../configs"):
         pseudo = compose(
             config_name="pseudo_label.yaml",
-            overrides=["experiment=village_v4", "ckpt_path=x.ckpt", "name=test"],
+            overrides=["experiment=village_v5", "ckpt_path=x.ckpt", "name=test"],
         )
     assert pseudo.task_name == "pseudo_label"
     assert pseudo.seed == 0
     assert pseudo.model.net.detail_fusion is True
+
+
+def test_village_v5_lite_binds_pseudo_v5_and_task_defaults(tmp_path: Path) -> None:
+    """`experiment=village_v5_lite` binds `village_v5_lite` data and lite hyperparameters across tasks."""
+    lite = _compose(["experiment=village_v5_lite"], tmp_path, tmp_path / "run")
+    assert [Path(d) for d in lite.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261201_village_20k"
+    ]
+    assert len(lite.data.train_lists) == 3
+    assert len(lite.data.val_lists) == 3
+    assert all("pseudo-v5" in str(p) for p in lite.data.train_lists)
+    assert lite.data.real_share == pytest.approx(0.45)
+    assert lite.model.net.backbone == "mobilenetv4_conv_small.e2400_r224_in1k"
+    assert lite.model.type_loss_weight == pytest.approx(0.30)
+    assert lite.model.min_sigma_scale == pytest.approx(0.70)
+    assert lite.model.quality_focal is True
+    assert lite.model.ciou_loss is True
+    assert lite.model.ema_decay == pytest.approx(0.999)
+
+    GlobalHydra.instance().clear()
+    with initialize(config_path="../configs"):
+        raw_lite = compose(config_name="train.yaml", overrides=["experiment=village_v5_lite"])
+    assert raw_lite.trainer.max_epochs == 12
+
+    for cfg_name in ("eval.yaml", "export.yaml", "predict.yaml", "pseudo_label.yaml"):
+        GlobalHydra.instance().clear()
+        with initialize(config_path="../configs"):
+            composed = compose(
+                config_name=cfg_name, overrides=["experiment=village_v5_lite", "ckpt_path=x.ckpt"]
+            )
+        assert composed.model.net.backbone == "mobilenetv4_conv_small.e2400_r224_in1k"
+        assert composed.model.quality_focal is True
 
 
 def _configure_village_test_cfg(cfg: DictConfig, coc_village_dir: Path, out_dir: Path) -> None:

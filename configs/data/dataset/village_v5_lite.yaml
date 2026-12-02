@@ -1,0 +1,16 @@
+# @package data
+
+# The data `village_v5_lite` trains and chooses its checkpoint on. A new dataset version is a new file here, selected with `data/dataset=<name>`; a data folder is never edited once a version names it.
+
+# synthetic sets written by `synthesize`, read as they are; nothing is drawn while training
+synthetic_dirs:
+  - ${paths.coc_data_dir}/synthetic/20261201_village_20k
+# real scout screens re-labelled by `v5` (`pseudo-v5`): the train lists are trained on, the val lists choose the checkpoint
+train_lists:
+  - ${paths.coc_data_dir}/labels/20261202_farming-1130_pseudo-v5/train.txt
+  - ${paths.coc_data_dir}/labels/20261202_farming-1201_pseudo-v5/train.txt
+  - ${paths.coc_data_dir}/labels/20261202_armies_pseudo-v5/train.txt
+val_lists:
+  - ${paths.coc_data_dir}/labels/20261202_farming-1130_pseudo-v5/val.txt
+  - ${paths.coc_data_dir}/labels/20261202_farming-1201_pseudo-v5/val.txt
+  - ${paths.coc_data_dir}/labels/20261202_armies_pseudo-v5/val.txt

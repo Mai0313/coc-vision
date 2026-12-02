@@ -182,7 +182,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### 数据集版本
 
-`configs/data/dataset/<名称>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<名称>` 选用；`village_v2.yaml` 是 `village_v2` 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`village_v3.yaml` 改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注），而 `village_v4.yaml` 改采 `v3` 重标的同批切分（`pseudo-v3`）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
+`configs/data/dataset/<名称>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<名称>` 选用；`village_v2.yaml` 是 `village_v2` 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`village_v3.yaml` 改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注），`village_v4.yaml` 改采 `v3` 重标的同批切分（`pseudo-v3`），`village_v5.yaml` 改采 `v4c` 重标的 `pseudo-v4`（171,129 个标注框），而 `village_v5_lite.yaml` 使用 `v5` 重标的 `pseudo-v5`（173,464 个标注框）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
 
 ### 数据从哪来
 
@@ -270,19 +270,21 @@ uv run --no-sync export experiment=unit_icons ckpt_path=/path/to/checkpoint.ckpt
 测试仍用单位测试画面，每张画面只对单位图片计分；也用 `eval/villages/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
 
 ```bash
-uv run --no-sync train experiment=village_v4
-uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v5
+uv run --no-sync evaluate experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-每一代的完整配置集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任务基础文件（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成画面训练；`village_v2`、`village_v3` 与 `village_v4` 改从合成集与伪标注真实画面读文件训练（配置位于 `configs/data/dataset/village_v*.yaml`，每个 batch 混入 `real_share` 0.3 的真实画面、劣化与色彩抖动及最多 `real_zoom` 1.25 倍缩放；6 个 loader worker 以低于一般优先权运行），不读取 `eval/`，只依验证清单上建筑的 `val/right` 挑选 checkpoint。目前主力 `village_v4` 采用 `mobilenetv4_conv_medium.e500_r256_in1k` 搭配 stride-4 细节融合与结构重参数化双分支头（`CoC-RepNet`），从干净 ImageNet 预训练权重从头训练（`model.init_weights=null`）于 `pseudo-v3`（`data/dataset=village_v4`）。较早的 `village_v1`–`village_v3` 均在各自的 `experiment=village_v*` 内记录耦合 FPN 头（`model.net.decoupled=false`）。
+每一代的完整配置集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任务基础文件（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成画面训练；`village_v2` 至 `village_v5_lite` 改从合成集与伪标注真实画面读文件训练（配置位于 `configs/data/dataset/village_v*.yaml`，每个 batch 混入真实画面，`village_v5` 与 `village_v5_lite` 为 `real_share=0.45`，其余为 `0.3`，加上劣化与色彩抖动及最多 `real_zoom` 1.25 倍缩放；6 个 loader worker 以低于一般优先权运行），不读取 `eval/`，只依验证清单上建筑的 `val/right` 挑选 checkpoint。目前旗舰 `village_v5` 在 `village_v4` 的 `mobilenetv4_conv_medium.e500_r256_in1k` 搭配 `CoC-RepNet` 架构上，加入 Quality Focal 对齐（`quality_focal=true`）、Complete IoU 回归（`ciou_loss=true`）与 `0.999` EMA 权重（`ema_decay=0.999`），从干净 ImageNet 权重从头训练（`model.init_weights=null`）于 `pseudo-v4`（`data/dataset=village_v5`）；同代并提供低延迟极速规格 `village_v5_lite`（`mobilenetv4_conv_small.e2400_r224_in1k` 于 `pseudo-v5`）。较早的 `village_v1`–`village_v3` 均在各自的 `experiment=village_v*` 内记录耦合 FPN 头（`model.net.decoupled=false`）。
 
 ```bash
 uv run --no-sync train experiment=village_v1                                                # 纯合成初代
 uv run --no-sync train experiment=village_v2 model.init_weights=/path/to/v1/checkpoint.ckpt # 合成 + pseudo-v1
 uv run --no-sync train experiment=village_v3 model.init_weights=/path/to/v2/checkpoint.ckpt # 合成 + pseudo-v2b
 uv run --no-sync train experiment=village_v4                                                # 数据集 village_v4，全新骨干从头训练
+uv run --no-sync train experiment=village_v5                                                # 数据集 village_v5，Quality Focal + CIoU + EMA
+uv run --no-sync train experiment=village_v5_lite                                           # 数据集 village_v5_lite，高帧率 Lite 规格
 ```
 
 输入与解码都和单位检测器相同，只是每张输出 300 行而不是 100 行（一座满的基地有远超过 100 栋建筑），每行 631 个 logit。标签对照先列单位再列建筑：建筑的条目有 `kind: building`、其 `class_id`、`levels` 与 `footprint`。每个建筑类别都是 `day` 类别，所以在建筑大师基地画面上没有任何一个能胜出。
@@ -308,25 +310,25 @@ uv run --no-sync train experiment=village_v4                                    
 4. **用 checkpoint 标注真实画面**到 `labels/<YYYYMMDD>_<来源>_<标注者>/`，由 `train.txt` 与 `val.txt` 列出两部分的画面：最终分数 0.7 以上的建筑检测成为标注；其他最终分数或中心分数 0.3 以上的检测，以及卡片列 `[0, 728, 1600, 900]`，成为不计分的框（文件夹带有 `army.json` / `armies.json` 时可加 `army=true` 改为标注卡片列里非边缘的单位）；同时是测试画面的画面会被拒绝。执行时传入对应标注用 checkpoint 的 `experiment=village_v*`：
 
     ```bash
-    uv run --no-sync pseudo_label experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt name=20261202_scout_pseudo-v4 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
+    uv run --no-sync pseudo_label experiment=village_v5 ckpt_path=/path/to/checkpoint.ckpt name=20261202_scout_pseudo-v5 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
-5. 在 `configs/data/dataset/<名称>.yaml` **指定数据**（合成集、训练清单与验证清单），例如 `village_v4.yaml`，然后在上面**训练**对应的 `experiment=village_v*`（换代一律从 `model.init_weights=null` 从头训练）。验证标注就是标注用 checkpoint 自己有把握的检测，所以只有在测试集上看得出突破：
+5. 在 `configs/data/dataset/<名称>.yaml` **指定数据**（合成集、训练清单与验证清单），例如 `village_v5.yaml`，然后在上面**训练**对应的 `experiment=village_v*`（换代一律从 `model.init_weights=null` 从头训练）。验证标注就是标注用 checkpoint 自己有把握的检测，所以只有在测试集上看得出突破：
 
     ```bash
-    uv run --no-sync train experiment=village_v4
+    uv run --no-sync train experiment=village_v5
     ```
 
 6. **为测试集评分**（`eval/battle_cards/`、`eval/menus/`、`eval/villages/`），前面任何一步都不读它们。运行会写出 `detect_report.json`（在 `model.score_threshold`（0.7）下的计数，分类别、分占地大小、也分建筑种类）与 `detect_review.png`；加上 `model.score_threshold=0.3` 则改在 0.3 计数：
 
     ```bash
-    uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoints/epoch_009.ckpt
+    uv run --no-sync evaluate experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoints/epoch_007.ckpt
     ```
 
 7. **导出** ONNX，标签对照写在旁边的 `<名称>.labels.json`：
 
     ```bash
-    uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoints/epoch_009.ckpt output_path=/path/to/coc-village.onnx
+    uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoints/epoch_007.ckpt output_path=/path/to/coc-village.onnx
     ```
 
 ## 运行训练
