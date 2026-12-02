@@ -182,7 +182,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### Dataset versions
 
-`configs/data/dataset/<name>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<name>`; `village_v2.yaml` is the data `village_v2` trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `village_v3.yaml` uses the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), and `village_v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
+`configs/data/dataset/<name>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<name>`; `village_v2.yaml` is the data `village_v2` trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `village_v3.yaml` uses the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), `village_v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`), `village_v5.yaml` updates them with `v4c`'s labels (`pseudo-v4`, 171,129 labelled boxes), and `village_v5_lite.yaml` uses `v5`'s labels (`pseudo-v5`, 173,464 labelled boxes). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
 
 ### Where it comes from
 
@@ -270,19 +270,21 @@ No source gives where buildings stand on real screens, so it trains only on synt
 It is tested on the unit test screens as before, each screen charged only for unit pictures, and on `eval/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
 ```bash
-uv run --no-sync train experiment=village_v4
-uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v5
+uv run --no-sync evaluate experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-Each model generation lives cleanly in `configs/experiment/village_v*.yaml` while `configs/model/` keeps only task base configs (`mnist`, `unit_icons`, `village`). `village_v1` trains purely on synthetic screens; `village_v2`, `village_v3` and `village_v4` train from written synthetic sets plus pseudo-labelled real screens (`configs/data/dataset/village_v*.yaml`, mixing `real_share` 0.3 of every batch with synthetic degradation, colour jitter and `real_zoom` 1.25; 6 loader workers below normal priority), choosing the checkpoint by building `val/right` without touching `eval/`. Current champion `village_v4` pairs `mobilenetv4_conv_medium.e500_r256_in1k` with stride-4 detail fusion and re-parameterizable decoupled towers (`CoC-RepNet`), starting fresh from ImageNet pretrained weights (`model.init_weights=null`) on `pseudo-v3` labels (`data/dataset=village_v4`). Earlier checkpoints (`village_v1`–`village_v3`) use the coupled FPN head (`model.net.decoupled=false`) recorded in their matching `experiment=village_v*` configs.
+Each model generation lives cleanly in `configs/experiment/village_v*.yaml` while `configs/model/` keeps only task base configs (`mnist`, `unit_icons`, `village`). `village_v1` trains purely on synthetic screens; `village_v2` through `village_v5_lite` train from written synthetic sets plus pseudo-labelled real screens (`configs/data/dataset/village_v*.yaml`, mixing `real_share` 0.3 of every batch—0.45 in `village_v5` and `village_v5_lite`—with synthetic degradation, colour jitter and `real_zoom` 1.25; 6 loader workers below normal priority), choosing the checkpoint by building `val/right` without touching `eval/`. Current flagship `village_v5` builds on `village_v4`'s `mobilenetv4_conv_medium.e500_r256_in1k` + `CoC-RepNet` architecture with Quality Focal alignment (`quality_focal=true`), Complete IoU box regression (`ciou_loss=true`) and `0.999` EMA weights (`ema_decay=0.999`), trained fresh from ImageNet (`model.init_weights=null`) on `pseudo-v4` (`data/dataset=village_v5`), alongside the low-latency `village_v5_lite` tier (`mobilenetv4_conv_small.e2400_r224_in1k` on `pseudo-v5`). Earlier checkpoints (`village_v1`–`village_v3`) use the coupled FPN head (`model.net.decoupled=false`) recorded in their matching `experiment=village_v*` configs.
 
 ```bash
 uv run --no-sync train experiment=village_v1                                                # pure synthetic
 uv run --no-sync train experiment=village_v2 model.init_weights=/path/to/v1/checkpoint.ckpt # synthetic + pseudo-v1
 uv run --no-sync train experiment=village_v3 model.init_weights=/path/to/v2/checkpoint.ckpt # synthetic + pseudo-v2b
 uv run --no-sync train experiment=village_v4                                                # dataset village_v4, fresh backbone
+uv run --no-sync train experiment=village_v5                                                # dataset village_v5, Quality Focal + CIoU + EMA
+uv run --no-sync train experiment=village_v5_lite                                           # dataset village_v5_lite, high-FPS lite tier
 ```
 
 The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 631 logits per row. The label map lists the units, then the buildings: a building's entry has `kind: building`, its `class_id`, `levels` and `footprint`. Every building class is a `day` class, so on a builder base screen none can win.
@@ -305,28 +307,28 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
     uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for (or pass `army=true` when the folder carries `army.json` / `armies.json` to label non-edge card-row units instead); screens that are also test screens are refused. Pass the experiment that matches the labelling checkpoint (`experiment=village_v1`..`village_v4`):
+4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for (or pass `army=true` when the folder carries `army.json` / `armies.json` to label non-edge card-row units instead); screens that are also test screens are refused. Pass the experiment that matches the labelling checkpoint (`experiment=village_v1`..`village_v5`):
 
     ```bash
-    uv run --no-sync pseudo_label experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt name=20261202_scout_pseudo-v4 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
+    uv run --no-sync pseudo_label experiment=village_v5 ckpt_path=/path/to/checkpoint.ckpt name=20261202_scout_pseudo-v5 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
-5. **Name the data** in `configs/data/dataset/<name>.yaml` (the synthetic sets, train lists and val lists), such as `village_v4.yaml`, and **train** the matching `experiment=village_v*` on it (always starting fresh with `model.init_weights=null` for new generations). Validation labels reflect the labeller's own confident detections, so only the held-out exam set shows gains over the labeller:
+5. **Name the data** in `configs/data/dataset/<name>.yaml` (the synthetic sets, train lists and val lists), such as `village_v5.yaml`, and **train** the matching `experiment=village_v*` on it (always starting fresh with `model.init_weights=null` for new generations). Validation labels reflect the labeller's own confident detections, so only the held-out exam set shows gains over the labeller:
 
     ```bash
-    uv run --no-sync train experiment=village_v4
+    uv run --no-sync train experiment=village_v5
     ```
 
 6. **Score the test set** (`eval/battle_cards/`, `eval/menus/`, `eval/villages/`), which no earlier step reads. The run writes `detect_report.json` (counts at `model.score_threshold`, 0.7, per class, per footprint and by building type) and `detect_review.png`; `model.score_threshold=0.3` counts at 0.3 instead:
 
     ```bash
-    uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoints/epoch_009.ckpt
+    uv run --no-sync evaluate experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoints/epoch_007.ckpt
     ```
 
 7. **Export** to ONNX, with the label map written beside it as `<name>.labels.json`:
 
     ```bash
-    uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoints/epoch_009.ckpt output_path=/path/to/coc-village.onnx
+    uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoints/epoch_007.ckpt output_path=/path/to/coc-village.onnx
     ```
 
 ## Training
