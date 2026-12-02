@@ -14,8 +14,7 @@ from torchvision.transforms import v2
 
 from coc_vision.data.components.synth import degrade
 from coc_vision.data.components.eval_guard import refuse_eval
-from coc_vision.data.components.card_datasets import WORLDS, to_tensor
-from coc_vision.data.components.unit_icon_datasets import _target
+from coc_vision.data.components.unit_icon_datasets import WORLDS, _target, to_tensor
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
