@@ -333,6 +333,12 @@ def test_quality_focal_ciou_and_ema_save_smoothed_weights() -> None:
     assert torch.allclose(ckpt["state_dict"]["net.heat.bias"], ema.heat.bias)
     assert float(ckpt["state_dict"]["net.heat.bias"].item()) != 9.0
 
+    # Post-fit evaluation helpers prefer `_ema`, and loading another checkpoint clears stale `_ema`.
+    assert module._eval_net() is ema
+    module.on_load_checkpoint(ckpt)
+    assert module.__dict__["_ema"] is None
+    assert module._eval_net() is module.net
+
     # Resuming `fit` restores EMA into `_ema`, online weights into `net`, and `_ema_updates`.
     resumed = DetectLitModule(
         net=DetectNet(num_classes=3, pretrained=False, detail_fusion=True, reparam_head=True),
@@ -346,12 +352,14 @@ def test_quality_focal_ciou_and_ema_save_smoothed_weights() -> None:
         min_sigma_scale=0.75,
         label_smoothing=0.01,
     )
-    resumed.on_load_checkpoint(ckpt)
-    resumed.load_state_dict(ckpt["state_dict"], strict=True)
     resumed.setup("fit")
+    resumed.on_load_checkpoint(ckpt)
+    assert resumed.__dict__["_ema"] is None
+    resumed.load_state_dict(ckpt["state_dict"], strict=True)
     resumed.on_fit_start()
     resumed_ema = resumed.__dict__["_ema"]
     assert resumed_ema is not None
+    assert resumed._eval_net() is resumed_ema
     assert torch.allclose(resumed_ema.heat.bias, ema.heat.bias)
     assert resumed.net.heat.bias is not None
     assert float(resumed.net.heat.bias.item()) == pytest.approx(9.0)

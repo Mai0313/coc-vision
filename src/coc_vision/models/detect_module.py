@@ -257,11 +257,12 @@ class DetectLitModule(LightningModule):
             }
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        """Restore the label map from the checkpoint.
+        """Restore the label map from the checkpoint and clear any prior EMA weights.
 
         Args:
             checkpoint: The checkpoint dictionary being loaded.
         """
+        self.__dict__["_ema"] = None
         if checkpoint.get("labels") is not None:
             labels = {k: v for k, v in checkpoint["labels"].items() if k != "output"}
             self.set_labels(labels)
@@ -460,6 +461,9 @@ class DetectLitModule(LightningModule):
         """Start collecting validation detections."""
         self._frames = []
 
+    def _eval_net(self) -> DetectNet:
+        return self.__dict__.get("_ema") or self.net
+
     def validation_step(self, batch: Batch, batch_idx: int) -> None:
         """Compute the validation loss and collect the detections.
 
@@ -468,7 +472,7 @@ class DetectLitModule(LightningModule):
             batch_idx: Index of the current batch.
         """
         images, targets, _, _ = batch
-        eval_net: DetectNet = self.__dict__.get("_ema") or self.net
+        eval_net = self._eval_net()
         maps = eval_net.maps(images)
         self.val_loss(self._loss(maps, targets, *images.shape[-2:])["loss"])
         self.log("val/loss", self.val_loss, on_step=False, on_epoch=True, prog_bar=True)
@@ -494,7 +498,7 @@ class DetectLitModule(LightningModule):
             batch: Images, targets, villages and meta.
             batch_idx: Index of the current batch.
         """
-        self._frames += self._frames_of(self.forward(batch[0]), batch)
+        self._frames += self._frames_of(self._eval_net()(batch[0]), batch)
 
     def on_test_epoch_end(self) -> None:
         """Log the test scores and write the report and review sheet."""
@@ -710,7 +714,7 @@ class DetectLitModule(LightningModule):
         out.mkdir(parents=True, exist_ok=True)
         results = []
         for f, world in zip(
-            self._frames_of(self.forward(batch[0]), batch), batch[2].tolist(), strict=True
+            self._frames_of(self._eval_net()(batch[0]), batch), batch[2].tolist(), strict=True
         ):
             keep = [
                 i
