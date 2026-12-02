@@ -6,7 +6,7 @@
 
 </div>
 
-Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc), a battle-card classifier and a detector of unit pictures on any screen and of home village buildings with their level, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
+Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc): a detector of unit pictures on any screen and of home village buildings with their level, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
 
 Other Languages: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -182,7 +182,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### Dataset versions
 
-`configs/data/dataset/<version>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<version>`; `v2b.yaml` is the data village v2b trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `v3.yaml` adds the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), and `v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
+`configs/data/dataset/<name>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<name>`; `village_v2.yaml` is the data `village_v2` trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `village_v3.yaml` uses the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), and `village_v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
 
 ### Where it comes from
 
@@ -211,48 +211,9 @@ Facts for drawing buildings onto village screens, with where each was measured. 
 - **Where a building sits.** Footprints are 1 x 1 (walls, small traps), 2 x 2, 3 x 3 or 4 x 4 tiles. Draw back to front by the footprint's front corner, inside the 44-tile square.
 - **Not measured.** The builder base's camera and map size, and whether a few sprites (Siege Workshop level 1, Bomb Tower level 13) sit off their footprint's centre by up to half a tile in the game too.
 
-## Battle-Card Classifier
-
-The model tells which unit a battle card shows, for both villages: one class per unit (144 for game version 19.32.4), a hero and its ability icon counting as one. It trains only on synthetic cards drawn from the unit icons and is tested on hand-labelled cards cut from real battle screens. That data is the game's own art, so it stays on your machine and never enters this repository; neither do checkpoints, exported models or the review sheets drawn from them.
-
-### The data
-
-Training reads `raw/art/icons/` (the synthetic cards) and `raw/screens/20261130_scout_farming/` (the battlefield behind them), and tests on `eval/battle_cards/` (the real cards); see [Data Format](#data-format). Training needs only `raw/art/icons/`; without `eval/battle_cards/` the model is tested on synthetic cards, and without the screens synthetic backgrounds are noise. Nothing under `eval/` is ever a background.
-
-### Train
-
-```bash
-uv sync --extra cu132 --extra onnx --all-groups
-uv run --no-sync train experiment=cards
-```
-
-The first run downloads the ResNet18 ImageNet weights into torch's cache, so it needs the network once. Synthetic cards are drawn on the CPU by `data.num_workers` processes and that drawing sets the pace, so give it as many as the CPU can spare: the default 8 suits most machines, and the ten-minute run below used `data.num_workers=16` on a 24-core CPU. Counts and levels are drawn with system fonts: Impact, Arial Black, Arial Bold and Segoe UI Black from Windows, or DejaVu Sans Bold on most Linux systems, with Pillow's own font when none of them exists. Other fonts make the synthetic cards look a little different from the Windows ones the published model was trained on.
-
-A run takes about ten minutes on an RTX 5090 and logs to TensorBoard; watch it with `uv run --no-sync tensorboard --logdir logs/train/runs`. Training ends by testing the best checkpoint on the real cards. The run's output directory (`logs/train/runs/<time>/`) then holds the checkpoints, `card_report.json` (top-1 and top-3 accuracy overall and per unit, and the confusions) and `card_review.png`, a sheet of the real cards with the lowest probability on their true unit (the wrong ones first) and the model's top three guesses for each.
-
-### Evaluate
-
-Write the same report and review sheet for any checkpoint:
-
-```bash
-uv run --no-sync evaluate data=cards model=cards trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-```
-
-### Export
-
-Write `coc-cards.onnx` and the label map `coc-cards.labels.json` beside it, and check that ONNX Runtime and PyTorch agree on every real card:
-
-```bash
-uv run --no-sync export data=cards model=cards ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,176,128] output_path=/path/to/coc-cards.onnx
-```
-
-### Use the model
-
-The ONNX model takes card crops (the card's centre plus or minus 56 px, y 735 to 888 on a 1600x900 battle screen) resized to 128x176, as RGB divided by 255 in a `(batch, 3, 176, 128)` tensor, and returns one logit per class. The label map lists each class in output order with its English and Chinese name, village (`world`), game data ids and icons; keep only the classes of the village on screen before taking the highest logit.
-
 ## Unit-Icon Detector
 
-The detector takes a whole screen and returns a box around every unit picture on it, each with its unit (the classifier's classes and label map) and a score, wherever the game draws the picture and at whatever size: the battle card row, the army editor's cards and tiles, the saved armies, the donation window, chat requests. Nothing has to cut the pictures out first. It is a single-stage, anchor-free network: a ResNet18 feature pyramid predicts, on a grid of 8 x 8 px cells, how likely each cell is a picture's centre, the box around it and the unit.
+The detector takes a whole screen and returns a box around every unit picture on it, each with its unit (144 classes for game version 19.32.4, a hero and its ability icon counting as one) and a score, wherever the game draws the picture and at whatever size: the battle card row, the army editor's cards and tiles, the saved armies, the donation window, chat requests. Nothing has to cut the pictures out first. It is a single-stage, anchor-free network: a feature pyramid predicts, on a grid of 8 x 8 px cells, how likely each cell is a picture's centre, the box around it and the unit.
 
 It trains only on synthetic screens. Six in ten are battle screens with a row of 1 to 14 synthetic cards laid out the way the game lays them out (cards 120 to 127 px apart, a wider gap between troops, clan castle troops, siege machine, heroes and spells, a card cut off where the row scrolls past the edge, empty slots after the last card). The rest are menus: windows and panels with grids or overlapping rows of unit tiles 44 to 200 px wide, carrying the marks those screens add (a count, a level badge, an info button, a housing-space or cost band), some greyed out or faded, beside decoy tiles and small badges with no unit in them, which stand in for hero equipment and pets and are never boxed. The battlefield behind both comes from `raw/screens/20261130_scout_farming/`.
 
@@ -270,23 +231,23 @@ data/coc/eval/menus/
 uv run --no-sync train experiment=unit_icons data.num_workers=24
 ```
 
-Drawing the screens sets the pace again, so give it as many loader processes as the CPU can spare. Training ends by testing the best checkpoint on the real screens, and the run's output directory then holds `detect_report.json` and `detect_review.png`. The report has mAP at IoU 0.5; how many pictures were found with the right unit, found with the wrong one or missed; the boxes where there is no unit picture; the same per kind of screen and the found, wrong and missed counts per picture style; per-unit counts; and every mistake with its screen and box. The review sheet shows the screens with the most mistakes first, cropped to their boxes, with every box drawn: green right, red wrong unit (with the true one), orange no unit there, blue a box touching the screen's left or right edge where nothing is labelled (labels leave out cards the screen cuts off, so these are counted apart rather than as mistakes), magenta a picture missed.
+Drawing the screens sets the pace, so give it as many loader processes as the CPU can spare. Counts and levels are drawn with system fonts (Impact, Arial Black, Arial Bold, Segoe UI Black on Windows, or DejaVu Sans Bold on Linux, falling back to Pillow's own font). Training ends by testing the best checkpoint on the real screens, and the run's output directory then holds `detect_report.json` and `detect_review.png`. The report has mAP at IoU 0.5; how many pictures were found with the right unit, found with the wrong one or missed; the boxes where there is no unit picture; the same per kind of screen and the found, wrong and missed counts per picture style; per-unit counts; and every mistake with its screen and box. The review sheet shows the screens with the most mistakes first, cropped to their boxes, with every box drawn: green right, red wrong unit (with the true one), orange no unit there, blue a box touching the screen's left or right edge where nothing is labelled (labels leave out cards the screen cuts off, so these are counted apart rather than as mistakes), magenta a picture missed.
 
 ### Evaluate and predict
 
 ```bash
-uv run --no-sync evaluate data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict data=unit_icons model=detect trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync evaluate experiment=unit_icons trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=unit_icons trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
 ```
 
 `predict` reads every PNG, JPEG or WebP screen in `data.predict_dir` (the labelled battle screens when left out) and writes each one, with its boxes and unit names drawn on it, under `predictions/` in the run's output directory, and all the boxes as `detections.json`: per screen its name, village, size and detections (box in the screen's pixels, class index, key, English name and score), strongest first. A screen's village comes from a `worlds.tsv` beside the screens (the file name without its extension, a tab, `day` or `night`); screens it does not name count as `data.default_world`, `day` unless set.
 
 ### Export
 
-Write `coc-unit-icons.onnx` and its label map, and check that ONNX Runtime and PyTorch agree on every real screen:
+Write `coc-unit-icons.onnx` and its label map, and check that ONNX Runtime and PyTorch agree on every real screen (`export` derives `input_shape` and `output_names` from the experiment automatically):
 
 ```bash
-uv run --no-sync export data=unit_icons model=detect ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-unit-icons.onnx
+uv run --no-sync export experiment=unit_icons ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-unit-icons.onnx
 ```
 
 ### Use the detector
@@ -309,21 +270,19 @@ No source gives where buildings stand on real screens, so it trains only on synt
 It is tested on the unit test screens as before, each screen charged only for unit pictures, and on `eval/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
 ```bash
-uv run --no-sync train experiment=village
-uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoint.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v4
+uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-`experiment=village_v2a` and `experiment=village_v2b` train from files only, drawing no screen: they start from the weights of the checkpoint every run names in `model.init_weights` (`null` starts from the ImageNet backbone alone), read the synthetic sets in `data.synthetic_dirs` as written, and keep the checkpoint with the best `val/right` over the dataset version's `val_lists`, the share of its labelled buildings found right at the score threshold, charged for buildings only. The data comes from `configs/data/dataset/<version>.yaml` (see [Dataset versions](#dataset-versions)): `village_v2b` is `village_v2a` on `v2b`, which adds the 450 labelled real screens of `train.txt` as `real_share` (0.3) of every batch. A box with no class teaches nothing there, neither a building nor its absence. Training screens are degraded and colour-jittered as they load, and real ones zoomed into by up to `real_zoom` (1.25); 6 loader workers run below normal priority. Nothing under `eval/` is read, and neither runs the test step: the test set is scored with `evaluate` as above.
-
-`experiment=village_v4` uses `model=detect_village_v4` (`mobilenetv4_conv_medium.e500_r256_in1k` with stride-4 detail fusion and re-parameterizable decoupled towers) and starts fresh from ImageNet pretrained weights (`model.init_weights=null`) on `v4` (`pseudo-v3`). Any torchvision ResNet or `timm` backbone can be selected via `model.net.backbone=<name>` (export fuses any re-parameterizable blocks automatically). Earlier checkpoints (`v1`, `v2b`, `v3`) trained with the coupled FPN head stay loadable by passing `model.net.decoupled=false` to `evaluate`, `predict`, `pseudo_label` or `export`.
+Each model generation lives cleanly in `configs/experiment/village_v*.yaml` while `configs/model/` keeps only task base configs (`mnist`, `unit_icons`, `village`). `village_v1` trains purely on synthetic screens; `village_v2`, `village_v3` and `village_v4` train from written synthetic sets plus pseudo-labelled real screens (`configs/data/dataset/village_v*.yaml`, mixing `real_share` 0.3 of every batch with synthetic degradation, colour jitter and `real_zoom` 1.25; 6 loader workers below normal priority), choosing the checkpoint by building `val/right` without touching `eval/`. Current champion `village_v4` pairs `mobilenetv4_conv_medium.e500_r256_in1k` with stride-4 detail fusion and re-parameterizable decoupled towers (`CoC-RepNet`), starting fresh from ImageNet pretrained weights (`model.init_weights=null`) on `pseudo-v3` labels (`data/dataset=village_v4`). Earlier checkpoints (`village_v1`–`village_v3`) use the coupled FPN head (`model.net.decoupled=false`) recorded in their matching `experiment=village_v*` configs.
 
 ```bash
-uv run --no-sync train experiment=village_v2a data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v2b model.init_weights=/path/to/checkpoint.ckpt                    # dataset v2b
-uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
-uv run --no-sync train experiment=village_v4                                                               # dataset v4, fresh backbone
+uv run --no-sync train experiment=village_v1                                                # pure synthetic
+uv run --no-sync train experiment=village_v2 model.init_weights=/path/to/v1/checkpoint.ckpt # synthetic + pseudo-v1
+uv run --no-sync train experiment=village_v3 model.init_weights=/path/to/v2/checkpoint.ckpt # synthetic + pseudo-v2b
+uv run --no-sync train experiment=village_v4                                                # dataset village_v4, fresh backbone
 ```
 
 The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 631 logits per row. The label map lists the units, then the buildings: a building's entry has `kind: building`, its `class_id`, `levels` and `footprint`. Every building class is a `day` class, so on a builder base screen none can win.
@@ -346,29 +305,28 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
     uv run --no-sync synthesize name=20261201_village_20k count=20000
     ```
 
-4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for (or pass `army=true` when the folder carries `army.json` / `armies.json` to label non-edge card-row units instead); screens that are also test screens are refused. A first checkpoint comes from `train experiment=village`, which draws its screens while it trains.
+4. **Label real screens with a checkpoint** into `labels/<YYYYMMDD>_<source>_<labeler>/`, with `train.txt` and `val.txt` listing the screens of each part: a building detection at a final score of 0.7 or more becomes a label; any other detection at a final or centre score of 0.3 or more, and the card row `[0, 728, 1600, 900]`, become boxes nobody is charged for (or pass `army=true` when the folder carries `army.json` / `armies.json` to label non-edge card-row units instead); screens that are also test screens are refused. Pass the experiment that matches the labelling checkpoint (`experiment=village_v1`..`village_v4`):
 
     ```bash
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_scout_pseudo-v1 'frames=${paths.coc_data_dir}/raw/screens/20261130_scout_farming/*.png'
-    uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_armies_pseudo-v2b 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
+    uv run --no-sync pseudo_label experiment=village_v4 ckpt_path=/path/to/checkpoint.ckpt name=20261202_scout_pseudo-v4 'frames=${paths.coc_data_dir}/raw/screens/20261201_scout_armies/*.png' army=true
     ```
 
-5. **Name the data** in `configs/data/dataset/<version>.yaml` (the synthetic sets, the train lists and the val lists), as `v2b.yaml` does, and **train** `village_v2a` or `village_v2b` on it. Each runs its 8 epochs and writes `checkpoints/epoch_<n>.ckpt`, the epoch with the best `val/right` on the version's val lists, and `checkpoints/last.ckpt`. The validation labels are the labelling checkpoint's own confident detections, so that checkpoint scores about 1.0 on `val/right` and buildings it missed count for nothing there; only the test set shows them:
+5. **Name the data** in `configs/data/dataset/<name>.yaml` (the synthetic sets, train lists and val lists), such as `village_v4.yaml`, and **train** the matching `experiment=village_v*` on it (always starting fresh with `model.init_weights=null` for new generations). Validation labels reflect the labeller's own confident detections, so only the held-out exam set shows gains over the labeller:
 
     ```bash
-    uv run --no-sync train experiment=village_v2b data/dataset=<version> model.init_weights=/path/to/checkpoint.ckpt
+    uv run --no-sync train experiment=village_v4
     ```
 
 6. **Score the test set** (`eval/battle_cards/`, `eval/menus/`, `eval/villages/`), which no earlier step reads. The run writes `detect_report.json` (counts at `model.score_threshold`, 0.7, per class, per footprint and by building type) and `detect_review.png`; `model.score_threshold=0.3` counts at 0.3 instead:
 
     ```bash
-    uv run --no-sync evaluate data=village model=detect_village trainer=gpu ckpt_path=/path/to/checkpoints/epoch_005.ckpt
+    uv run --no-sync evaluate experiment=village_v4 trainer=gpu ckpt_path=/path/to/checkpoints/epoch_009.ckpt
     ```
 
 7. **Export** to ONNX, with the label map written beside it as `<name>.labels.json`:
 
     ```bash
-    uv run --no-sync export data=village model=detect_village ckpt_path=/path/to/checkpoints/epoch_005.ckpt input_shape=[1,3,576,1024] output_names=[boxes,scores,class_logits] output_path=/path/to/coc-village.onnx
+    uv run --no-sync export experiment=village_v4 ckpt_path=/path/to/checkpoints/epoch_009.ckpt output_path=/path/to/coc-village.onnx
     ```
 
 ## Training

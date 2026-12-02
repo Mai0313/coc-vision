@@ -16,20 +16,36 @@ nav:
   - Reference:
       - coc_vision:
           - data:
+              - components:
+                  - eval_guard: Reference/coc_vision/data/components/eval_guard.md
+                  - screen_files: Reference/coc_vision/data/components/screen_files.md
+                  - screen_synth: Reference/coc_vision/data/components/screen_synth.md
+                  - synth: Reference/coc_vision/data/components/synth.md
+                  - unit_icon_datasets: Reference/coc_vision/data/components/unit_icon_datasets.md
+                  - units: Reference/coc_vision/data/components/units.md
+                  - village_synth: Reference/coc_vision/data/components/village_synth.md
               - mnist_datamodule: Reference/coc_vision/data/mnist_datamodule.md
+              - screen_file_datamodule: Reference/coc_vision/data/screen_file_datamodule.md
+              - unit_icon_datamodule: Reference/coc_vision/data/unit_icon_datamodule.md
           - models:
               - components:
+                  - box_metrics: Reference/coc_vision/models/components/box_metrics.md
+                  - detect_net: Reference/coc_vision/models/components/detect_net.md
                   - simple_dense_net: Reference/coc_vision/models/components/simple_dense_net.md
+              - detect_module: Reference/coc_vision/models/detect_module.md
               - mnist_module: Reference/coc_vision/models/mnist_module.md
           - utils:
               - instantiators: Reference/coc_vision/utils/instantiators.md
               - logging_utils: Reference/coc_vision/utils/logging_utils.md
+              - priority: Reference/coc_vision/utils/priority.md
               - pylogger: Reference/coc_vision/utils/pylogger.md
               - rich_utils: Reference/coc_vision/utils/rich_utils.md
               - utils: Reference/coc_vision/utils/utils.md
           - eval: Reference/coc_vision/eval.md
           - export: Reference/coc_vision/export.md
           - predict: Reference/coc_vision/predict.md
+          - pseudo_label: Reference/coc_vision/pseudo_label.md
+          - synthesize: Reference/coc_vision/synthesize.md
           - train: Reference/coc_vision/train.md
   - Scripts:
       - gen_docs: Scripts/gen_docs.md
