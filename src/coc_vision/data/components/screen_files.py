@@ -76,7 +76,6 @@ class ScreenFiles(Dataset["Sample"]):
                 msg = f"{only} names screens {labels} does not list: {missing[:3]}"
                 raise KeyError(msg)
             listing = [by_file[n] for n in names]
-
         # Store screen and box metadata in compact contiguous arrays instead of per-screen dicts to keep worker RAM small.
         n_screens = len(listing)
         n_boxes = sum(len(s["boxes"]) for s in listing)
@@ -116,6 +115,7 @@ class ScreenFiles(Dataset["Sample"]):
                 self._styles.append([b["style"] for b in raw_boxes])
             cursor = end
         refuse_eval(eval_dir, folders)
+        self._augment_enabled = torch.tensor(bool(augment), dtype=torch.bool).share_memory_()
         self._rng: np.random.Generator | None = None
         self._jitter = v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.25)
 
@@ -134,6 +134,11 @@ class ScreenFiles(Dataset["Sample"]):
                 "styles": self._styles[idx] if self._styles is not None else [],
             })
         return out
+
+    def set_augment(self, enabled: bool) -> None:
+        """Toggle load-time augmentation cleanly across DataLoader worker processes."""
+        self.augment = bool(enabled)
+        self._augment_enabled.fill_(self.augment)
 
     def __len__(self) -> int:
         """Return the number of screens."""
@@ -179,7 +184,7 @@ class ScreenFiles(Dataset["Sample"]):
         with Image.open(path) as im:
             image = im if im.mode == "RGB" else im.convert("RGB")
             size = image.size
-            if self.augment:
+            if bool(self._augment_enabled.item()):
                 if self._rng is None:
                     self._rng = np.random.default_rng(torch.initial_seed())
                 rng = self._rng

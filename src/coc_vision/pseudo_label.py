@@ -188,10 +188,11 @@ def _screen_boxes(  # noqa: PLR0913, PLR0917
         entry: dict[str, Any] = {"box": [round(v, 1) for v in box], "score": round(score, 4)}
         if (
             score >= keep_score
-            and c.get("kind") == "building"
+            and c.get("kind") in {"building", "bubble"}
             and (army_units is None or cy < BAND_TOP)
         ):
-            entry.update(unit=c["class_id"], key=c["key"], style="{}x{}".format(*c["footprint"]))
+            style = "{}x{}".format(*c["footprint"]) if c.get("kind") == "building" else "bubble"
+            entry.update(unit=c.get("class_id", c["en"]), key=c["key"], style=style)
         else:
             entry.update(unit=None, key=None, style="ignore")
         boxes.append(entry)
@@ -215,7 +216,7 @@ def label_screens(  # noqa: PLR0913, PLR0917
 ) -> list[dict[str, Any]]:
     """Detect on day village screens and turn the detections into labels.
 
-    A building detection scoring at least `keep_score` becomes a labelled box. Any other detection whose final score or centre score reaches `ignore_score`, a unit picture among them, becomes a box with no class, which no prediction is charged for and no training teaches either way: a building found where it stands but not told apart from its neighbours scores low only for its class. Each of `ignore_regions` becomes such a box too, and a detection centred in one is left out. When `armies` is given for a screen, card-row `ignore_regions` are omitted and non-edge card detections matching the screen's known army become labelled unit boxes.
+    A building or bubble detection scoring at least `keep_score` becomes a labelled box. Any other detection whose final score or centre score reaches `ignore_score`, a unit picture among them, becomes a box with no class, which no prediction is charged for and no training teaches either way: a building found where it stands but not told apart from its neighbours scores low only for its class. Each of `ignore_regions` becomes such a box too, and a detection centred in one is left out. When `armies` is given for a screen, card-row `ignore_regions` are omitted and non-edge card detections matching the screen's known army become labelled unit boxes.
 
     Args:
         model: The detector, with its label map.
@@ -244,7 +245,7 @@ def label_screens(  # noqa: PLR0913, PLR0917
     day_units = {
         c["en"]: i
         for i, c in enumerate(classes)
-        if c["world"] == "day" and c.get("kind") != "building"
+        if c["world"] == "day" and c.get("kind") not in {"building", "bubble"}
     }
     unit_indices = list(day_units.values())
     army_indices: list[list[int] | None] | None = None

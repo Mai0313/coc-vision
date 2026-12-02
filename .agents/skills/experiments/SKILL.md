@@ -1,7 +1,7 @@
 ---
 name: experiments
 description: >-
-  Manage detector datasets, Hydra experiment configs, model architecture explorations, and the ablation ledger in coc-vision. Load before adding or changing anything under configs/, planning or running a new detector generation (pseudo-labelling, Noisy Student training, loss or backbone sweeps), or looking up past v1-v5 ablation recipes and benchmarks.
+  Manage detector datasets, Hydra experiment configs, model architecture explorations, and the ablation ledger in coc-vision. Load before adding or changing anything under configs/, planning or running a new detector generation (pseudo-labelling, Noisy Student training, loss or backbone sweeps), or looking up past v1-v6 ablation recipes and benchmarks.
 user-invocable: false
 disable-slash-command: true
 ---
@@ -15,7 +15,7 @@ disable-slash-command: true
 - Keep at most two product-tier configs per generation starting from `v5`: `configs/experiment/village_v<N>.yaml` (flagship accuracy tier) and `configs/experiment/village_v<N>_lite.yaml` (low-latency high-FPS tier), paired with matching `configs/data/dataset/village_v<N>.yaml` and `village_v<N>_lite.yaml` files.
 - Treat `village_v<N>` and `village_v<N>_lite` strictly as product tiers rather than fixed architectures: future generations are free to adopt new backbones, necks, heads, or losses in code, while unused experimental blocks from non-promoted runs are removed from `src/` before merging.
 - Record exploratory non-promoted runs (`v4a`, `v4b`, `v4d`, `v5a`, `v5c`) neutrally in [references/history.md](references/history.md) with their exact observed metrics rather than committing separate YAML files or judging an idea inherently poor from one run.
-- Match dataset version names in `configs/data/dataset/<task>_<version>.yaml` (`village_v2.yaml` .. `village_v5.yaml`, `village_v5_lite.yaml`) to the experiment that introduced them. Once a folder under `synthetic/` or `labels/` is named by a dataset config, never mutate that folder in place; create a new dated folder and dataset file instead.
+- Match dataset version names in `configs/data/dataset/<task>_<version>.yaml` (`village_v2.yaml` .. `village_v6.yaml`, `village_v5_lite.yaml`, `village_v6_lite.yaml`) to the experiment that introduced them. Once a folder under `synthetic/` or `labels/` is named by a dataset config, never mutate that folder in place; create a new dated folder and dataset file instead.
 - All CLI entry points (`train`, `evaluate`, `predict`, `export`, `pseudo_label`) accept `experiment=<name>` directly. `eval.yaml`, `predict.yaml`, `export.yaml`, and `pseudo_label.yaml` apply `- _self_` after `- experiment: null`, keeping each task's `task_name` and `pseudo_label`'s `seed: 0` intact while `export` infers `(1, 3, H, W)` and `["boxes", "scores", "class_logits"]` from the datamodule and `DetectNet`.
 
 ## Iteration Cycle (`Noisy Student`)

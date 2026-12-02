@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from coc_vision.data.components.units import Unit
-    from coc_vision.data.components.village_synth import Building
+    from coc_vision.data.components.village_synth import Bubble, Building
 
 WORLDS = ("day", "night")
 
@@ -114,6 +114,8 @@ class SyntheticScreens(Dataset[Sample]):
         hud: np.ndarray | None = None,
         editor_ground: str | Path | None = None,
         village: VillageConfig | None = None,
+        bubbles: Sequence[Bubble] = (),
+        bubbles_dir: str | Path | None = None,
     ) -> None:
         self.units = list(units)
         self.icons_dir = Path(icons_dir)
@@ -131,6 +133,8 @@ class SyntheticScreens(Dataset[Sample]):
         self.hud = hud
         self.editor_ground = Path(editor_ground) if editor_ground else None
         self.village = village or VillageConfig()
+        self.bubbles = list(bubbles)
+        self.bubbles_dir = Path(bubbles_dir) if bubbles_dir else None
         self._renderer: ScreenRenderer | None = None
         self._rng: np.random.Generator | None = None
         self._jitter = v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.25)
@@ -164,7 +168,13 @@ class SyntheticScreens(Dataset[Sample]):
                     with Image.open(self.editor_ground) as im:
                         editor = im.convert("RGBA")
                 village = VillageRenderer(
-                    self.buildings_dir, self.buildings, editor, self.village, cards.font
+                    self.buildings_dir,
+                    self.buildings,
+                    editor,
+                    self.village,
+                    cards.font,
+                    bubbles=self.bubbles,
+                    bubbles_dir=self.bubbles_dir,
                 )
             self._renderer = ScreenRenderer(
                 self.units, icons, cards, backgrounds, self.screen, reuse, village, self.hud

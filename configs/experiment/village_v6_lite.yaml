@@ -1,0 +1,61 @@
+# @package _global_
+
+# Sixth-generation lite village detector (low-latency tier, 659 classes with overhead bubbles, trained fresh on pseudo-v6):
+# uv run --no-sync train experiment=village_v6_lite
+
+defaults:
+  - override /data: village_files
+  - override /data/dataset: village_v6_lite
+  - override /model: village
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["village", "v6", "lite"]
+
+seed: 12345
+
+data:
+  bubbles_dir: ${paths.coc_data_dir}/raw/art/bubbles/19.32.4
+  real_share: 0.45
+
+model:
+  num_classes: 659
+  init_weights: null
+  optimizer:
+    lr: 0.001
+  label_smoothing: 0.01
+  type_loss_weight: 0.30
+  min_sigma_scale: 0.70
+  quality_focal: true
+  ciou_loss: true
+  ema_decay: 0.999
+  anneal_epochs: 0
+  teacher_ckpt: null
+  distill_weight: 0.0
+  distill_temp: 2.0
+  net:
+    backbone: mobilenetv4_conv_small.e2400_r224_in1k
+    decoupled: true
+    detail_fusion: true
+    reparam_head: true
+
+trainer:
+  min_epochs: 1
+  max_epochs: 12
+  precision: bf16-mixed
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/right"
+    mode: "max"
+  early_stopping: null
+
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "village"
+  aim:
+    experiment: "village"

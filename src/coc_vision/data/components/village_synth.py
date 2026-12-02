@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 from pathlib import Path
+from collections import deque
 from dataclasses import field, dataclass
 
 from PIL import Image, ImageDraw, ImageFont
@@ -25,6 +26,25 @@ BUILD_LO, BUILD_HI = 3, 47
 REF_TILE = 30.0
 # A tile is 0.75 of its width tall, so a corner moves (t / 2, 0.375 t) per step.
 _SLOPE = 0.375
+_DETECTABLE_BUBBLES = frozenset({"collector", "marker", "notice"})
+_OVERLAY_BUBBLES = frozenset({"event", "bar", "text_bubble"})
+_COLLECTOR_BUBBLES = {
+    "Gold Mine": ("day_gold", "day_gold_full"),
+    "Elixir Collector": ("day_elixir", "day_elixir_full"),
+    "Dark Elixir Drill": ("day_dark_elixir", "day_dark_elixir_full"),
+    "Clan Castle": ("day_treasury_full",),
+    "Builders Hut": ("day_villager_ready", "upgrade_available"),
+    "Helper Hut": ("day_villager_ready", "upgrade_available"),
+    "Crafting Station": ("day_capital_resource", "day_capital_resource_full"),
+    "Town Hall": ("day_capital_resource", "day_capital_resource_full"),
+    "BB Gold Mine": ("night_gold", "night_gold_full"),
+    "BB Elixir Collector": ("night_elixir", "night_elixir_full"),
+    "BB Gem Mine": ("night_gem", "night_gem_full"),
+    "BB Clock Tower": ("night_clock_tower_boost",),
+    "BB Healing Hut": ("upgrade_available", "generic_claim"),
+    "BB Elixir Storage": ("night_cart_attacked",),
+    "BB Builder Hall": ("night_cart_attacked",),
+}
 # How many of each building a packed base holds at most, roughly as real bases of every town hall level do; a type not named holds one. Hidden Teslas stay hidden on a scouted village, and the teaser and upgrading looks of the Town Hall stand in for it now and then.
 _TYPICAL = {
     "Cannon": 5,
@@ -44,12 +64,18 @@ _TYPICAL = {
     "Firespitter": 2,
     "Super Wizard Tower": 2,
     "Builders Hut": 5,
+    "Helper Hut": 1,
+    "Crafting Station": 1,
     "Gold Mine": 6,
     "Elixir Collector": 6,
     "Dark Elixir Drill": 3,
     "Gold Storage": 4,
     "Elixir Storage": 4,
     "Army Camp": 4,
+    "BB Gold Mine": 3,
+    "BB Elixir Collector": 3,
+    "BB Gem Mine": 1,
+    "BB Clock Tower": 1,
     "Town Hall 18 Teaser": 0.05,
     "Town Hall 17 Upgrading": 0.05,
     "Barbarian King Altar": 0.3,
@@ -143,6 +169,145 @@ def load_buildings(buildings_dir: str | Path, first_index: int = 0) -> list[Buil
     return list(classes.values())
 
 
+@dataclass
+class Bubble:
+    """One overhead village indicator bubble class."""
+
+    index: int
+    class_id: str
+    raw_id: str
+    name: str
+    en: str
+    zh: str | None
+    world: str
+    bubble_kind: str
+    full: bool
+    file: str
+    anchor: tuple[int, int] = (28, 41)
+    size: tuple[int, int] = (56, 66)
+
+    @property
+    def key(self) -> str:
+        """Return the `world/bubble/id` key that identifies the class."""
+        return f"{self.world}/bubble/{self.raw_id}"
+
+    @property
+    def label(self) -> str:
+        """Return a human-readable label for diagnostics."""
+        if self.name == "BoatNotice":
+            return "Boat Notice"
+        if self.full and "full" not in self.en.lower():
+            return f"{self.en} (Full)"
+        return self.en
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the bubble as a JSON-ready dictionary for the label map."""
+        return {
+            "key": self.key,
+            "index": self.index,
+            "name": self.name,
+            "en": self.en,
+            "zh": self.zh,
+            "world": self.world,
+            "kind": "bubble",
+            "bubble_kind": self.bubble_kind,
+            "class_id": self.class_id,
+            "full": self.full,
+        }
+
+
+def load_bubbles(bubbles_dir: str | Path, first_index: int = 0) -> list[Bubble]:
+    """Read `manifest.json` in `bubbles_dir` and expand detectable bubbles per village.
+
+    Args:
+        bubbles_dir: Directory holding `manifest.json` and bubble PNGs.
+        first_index: Index of the first bubble class after units and buildings.
+
+    Returns:
+        Detectable `collector`, `marker`, and `notice` bubble classes in manifest order.
+    """
+    manifest = json.loads((Path(bubbles_dir) / "manifest.json").read_text(encoding="utf-8"))
+    bubbles: list[Bubble] = []
+    for entry in manifest["bubbles"]:
+        if entry["kind"] not in _DETECTABLE_BUBBLES:
+            continue
+        worlds = ("day", "night") if entry["world"] == "shared" else (entry["world"],)
+        en = entry.get("en") or entry["name"]
+        for w in worlds:
+            raw_id = str(entry["class_id"])
+            bubbles.append(
+                Bubble(
+                    index=first_index + len(bubbles),
+                    class_id=f"bubble_{raw_id}",
+                    raw_id=raw_id,
+                    name=str(entry["name"]),
+                    en=str(en),
+                    zh=entry.get("zh"),
+                    world=w,
+                    bubble_kind=str(entry["kind"]),
+                    full=bool(entry.get("full", False)),
+                    file=str(entry["file"]),
+                    anchor=(int(entry["anchor"][0]), int(entry["anchor"][1])),
+                    size=(int(entry["size"][0]), int(entry["size"][1])),
+                )
+            )
+    return bubbles
+
+
+def _black_matte_seed(dark: np.ndarray) -> np.ndarray:
+    """Return a mask of contiguous flat pure-black additive glow backing patches (>= 200 px)."""
+    h, w = dark.shape
+    visited = np.zeros((h, w), dtype=bool)
+    seed = np.zeros((h, w), dtype=bool)
+    for y0 in range(h):
+        for x0 in range(w):
+            if not dark[y0, x0] or visited[y0, x0]:
+                continue
+            comp: list[tuple[int, int]] = []
+            q: deque[tuple[int, int]] = deque([(y0, x0)])
+            visited[y0, x0] = True
+            while q:
+                y, x = q.popleft()
+                comp.append((y, x))
+                for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < h and 0 <= nx < w and dark[ny, nx] and not visited[ny, nx]:
+                        visited[ny, nx] = True
+                        q.append((ny, nx))
+            if len(comp) >= 200:
+                for y, x in comp:
+                    seed[y, x] = True
+    return seed
+
+
+def _clean_additive_black_mattes(rgba: np.ndarray) -> np.ndarray:
+    """Turn opaque rectangular black additive-glow backing patches into smooth alpha."""
+    max_c = rgba[..., :3].max(axis=2)
+    a = rgba[..., 3]
+    dark = (max_c <= 2) & (a > 200)
+    if int(dark.sum()) < 200:
+        return rgba
+    seed = _black_matte_seed(dark)
+    if not seed.any():
+        return rgba
+    out = rgba.copy()
+    region = seed.copy()
+    blue_glow = (out[..., 2] > out[..., 0] + 15) & (max_c <= 140)
+    for _ in range(3):
+        padded = np.pad(region, 1)
+        nbr = padded[:-2, 1:-1] | padded[2:, 1:-1] | padded[1:-1, :-2] | padded[1:-1, 2:] | region
+        region = nbr & ((max_c <= 28) | blue_glow) & (a > 10)
+    ry, rx = np.nonzero(region | seed)
+    scale = np.clip(max_c[ry, rx].astype(np.float32) / 48.0, 0.0, 1.0)
+    new_a = (out[ry, rx, 3].astype(np.float32) * scale).astype(np.uint8)
+    out[ry, rx, 3] = new_a
+    nz = new_a > 0
+    for ch in range(3):
+        c = out[ry[nz], rx[nz], ch].astype(np.float32) / np.maximum(scale[nz], 0.15)
+        out[ry[nz], rx[nz], ch] = np.clip(c, 0, 255).astype(np.uint8)
+    return out
+
+
 def build_hud(frames: Sequence[str | Path], spread: float = 8.0, band_top: int = 727) -> np.ndarray:
     """Cut the HUD every frame shares out of real battle or scout screens of different villages.
 
@@ -219,8 +384,10 @@ class _Item:
     i0: int
     j0: int
     n: int
-    label: int = -2  # class index, or -2 for clutter that is never boxed
+    label: int = -2  # class index, or -2 for clutter/unlabelled buildings
     patch: bool = False
+    name: str = ""
+    is_building: bool = False
 
     @property
     def depth(self) -> tuple[int, int]:
@@ -262,13 +429,15 @@ class VillageRenderer:
     EDITOR_CENTRE = (820.6, 492.6)
     EDITOR_FLOOR = (100, 40, 1480, 650)
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917
         self,
         buildings_dir: str | Path,
         classes: Sequence[Building],
         editor_ground: Image.Image | None = None,
         config: VillageConfig | None = None,
         font: Callable[[np.random.Generator, int], Font] | None = None,
+        bubbles: Sequence[Bubble] = (),
+        bubbles_dir: str | Path | None = None,
     ) -> None:
         self.root = Path(buildings_dir)
         self.font = font or (lambda _rng, size: ImageFont.load_default(size))
@@ -291,16 +460,76 @@ class VillageRenderer:
         self.names = {b.index: b.name for b in self.classes}
         self._cache: dict[str, _Picture] = {}
         pics = manifest["images"]
-        self.walls: dict[tuple[int, int], dict[str, dict[str, Any]]] = {}
+        self.walls, self.obstacles, self.tombstones, self.decorations = self._world_assets(
+            pics, "day"
+        )
+        self.night_walls, self.night_obstacles, _, self.night_decorations = self._world_assets(
+            pics, "night"
+        )
+        self.night_types = self._night_building_groups(pics)
+        self.grounds = self._grounds([p for p in pics if p["kind"] == "ground"], world="day")
+        night_grounds = self._grounds([p for p in pics if p["kind"] == "ground"], world="night")
+        self.has_night = bool(night_grounds or self.night_types)
+        self.night_grounds = night_grounds or self.grounds
+        self.bubbles = list(bubbles)
+        self.bubbles_dir = Path(bubbles_dir) if bubbles_dir else None
+        self._bubble_cache: dict[str, Image.Image] = {}
+        self._world_bubbles: dict[str, dict[str, Bubble]] = {"day": {}, "night": {}}
+        self._world_overlays: dict[str, list[dict[str, Any]]] = {"day": [], "night": []}
+        for bub in self.bubbles:
+            self._world_bubbles[bub.world][bub.raw_id] = bub
+        if self.bubbles_dir is not None and (self.bubbles_dir / "manifest.json").is_file():
+            bm = json.loads((self.bubbles_dir / "manifest.json").read_text(encoding="utf-8"))
+            for entry in bm.get("bubbles", ()):
+                if entry.get("kind") in _OVERLAY_BUBBLES:
+                    worlds = ("day", "night") if entry["world"] == "shared" else (entry["world"],)
+                    for w in worlds:
+                        self._world_overlays[w].append(entry)
+
+    @staticmethod
+    def _world_assets(
+        pics: list[dict[str, Any]], world: str
+    ) -> tuple[
+        dict[tuple[int, int], dict[str, dict[str, Any]]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+    ]:
+        walls: dict[tuple[int, int], dict[str, dict[str, Any]]] = {}
         for p in pics:
-            if p["world"] == "day" and p["kind"] == "wall":
-                self.walls.setdefault(tuple(p["levels"]), {})[p["variant"]] = p
-        self.obstacles = [p for p in pics if p["world"] == "day" and p["kind"] == "obstacle"]
-        self.tombstones = [p for p in self.obstacles if "TombStone" in p["name"]]
-        self.decorations = [
-            p for p in pics if p["world"] == "day" and p["kind"] == "decoration"
-        ]
-        self.grounds = self._grounds([p for p in pics if p["kind"] == "ground"])
+            if p["world"] == world and p["kind"] == "wall":
+                walls.setdefault(tuple(p["levels"]), {})[p["variant"]] = p
+        obstacles = [p for p in pics if p["world"] == world and p["kind"] == "obstacle"]
+        tombstones = [p for p in obstacles if "TombStone" in p["name"]]
+        decorations = [p for p in pics if p["world"] == world and p["kind"] == "decoration"]
+        return walls, obstacles, tombstones, decorations
+
+    @staticmethod
+    def _night_building_groups(pics: list[dict[str, Any]]) -> dict[str, list[Building]]:
+        by_cls: dict[str, Building] = {}
+        for pic in pics:
+            if pic["world"] != "night" or pic["kind"] != "building":
+                continue
+            b = by_cls.get(pic["class_id"])
+            if b is None:
+                b = by_cls[pic["class_id"]] = Building(
+                    index=-2,
+                    class_id=pic["class_id"],
+                    name=pic["name"],
+                    en=pic["en"] or pic["name"],
+                    zh=pic["zh"],
+                    world="night",
+                    kind="building",
+                    levels=list(pic["levels"]),
+                    footprint=list(pic["footprint"]),
+                )
+            b.pictures.append(pic)
+        grouped: dict[str, list[Building]] = {}
+        for b in by_cls.values():
+            grouped.setdefault(b.name, []).append(b)
+        for levels in grouped.values():
+            levels.sort(key=lambda b: b.levels[0])
+        return grouped
 
     # Pictures.
 
@@ -310,7 +539,9 @@ class VillageRenderer:
         if cached is not None:
             return cached
         with Image.open(self.root / pic["file"]) as im:
-            image = im.convert("RGBA")
+            raw = np.asarray(im.convert("RGBA"))
+        cleaned = _clean_additive_black_mattes(raw)
+        image = Image.fromarray(cleaned, "RGBA") if cleaned is not raw else im.convert("RGBA")
         size = (max(1, round(image.width * self.scale)), max(1, round(image.height * self.scale)))
         image = image.resize(size, Image.Resampling.LANCZOS)
         alpha = np.asarray(image)[..., 3]
@@ -325,14 +556,16 @@ class VillageRenderer:
         self._cache[pic["file"]] = out
         return out
 
-    def _grounds(self, pics: list[dict[str, Any]]) -> list[list[tuple[Image.Image, tuple[float, float]]]]:
-        """Load the day grounds as layers to stack, each with the point that sits on the map's centre.
+    def _grounds(
+        self, pics: list[dict[str, Any]], world: str = "day"
+    ) -> list[list[tuple[Image.Image, tuple[float, float]]]]:
+        """Load the village grounds as layers to stack, each with the point that sits on the map's centre.
 
         A ground whose middle is transparent (the scenery around the lawn) is centred on that hole; any other on its anchor.
         """
-        day = [p for p in pics if p["world"] == "day"]
+        world_pics = [p for p in pics if p["world"] == world]
         layers: dict[str, list[tuple[Image.Image, tuple[float, float]]]] = {}
-        for p in day:
+        for p in world_pics:
             with Image.open(self.root / p["file"]) as im:
                 image = im.convert("RGBA")
             image = image.resize(
@@ -374,23 +607,37 @@ class VillageRenderer:
                 return i0, j0
         return None
 
-    def _roster(self, rng: np.random.Generator, q: float, mixed: bool) -> list[Building]:
+    def _roster(
+        self, rng: np.random.Generator, q: float, mixed: bool, world: str = "day"
+    ) -> list[Building]:
         """Pick a base's buildings: about as many of each type as real bases hold, each at the base's level `q` in [0, 1] or, for a mixed base, at any level; the largest first."""
         fill = rng.uniform(*self.config.fill)
+        types = self.night_types if world == "night" else self.types
         names = []
-        for name in self.types:
-            typical = _TYPICAL.get(name, 1)
+        for name in types:
+            typical = _TYPICAL.get(name, 2 if "Defense" in name or "Cannon" in name else 1)
             names += [name] * int(rng.binomial(max(1, round(typical)), fill * min(1.0, typical)))
         looks = [n for n in names if n in _TOWN_HALL_LOOKS]
         if looks:
             # A base has one Town Hall, in one look.
             names = [n for n in names if n != "Town Hall" and n not in _TOWN_HALL_LOOKS] + looks[:1]
-        picked = [self._level(names[int(k)], q, rng, mixed) for k in rng.permutation(len(names))]
+        picked = [
+            self._level(names[int(k)], q, rng, mixed, types) for k in rng.permutation(len(names))
+        ]
         return sorted(picked, key=lambda b: -b.footprint[0])
 
     def _item(self, b: Building, spot: tuple[int, int], rng: np.random.Generator) -> _Item:
         pic = self._picture(b.pictures[int(rng.integers(len(b.pictures)))])
-        return _Item(pic, spot[0], spot[1], int(b.footprint[0]), b.index, _chance(rng, self.config.p_patch))
+        return _Item(
+            pic,
+            spot[0],
+            spot[1],
+            int(b.footprint[0]),
+            b.index,
+            _chance(rng, self.config.p_patch),
+            name=b.name,
+            is_building=True,
+        )
 
     def _buildings(self, free: np.ndarray, rng: np.random.Generator, roster: list[Building]) -> list[_Item]:
         """Scatter a base's buildings over the buildable square, or around its middle for a compact base."""
@@ -402,16 +649,27 @@ class VillageRenderer:
                 items.append(self._item(b, spot, rng))
         return items
 
-    def _level(self, name: str, q: float, rng: np.random.Generator, mixed: bool) -> Building:
+    def _level(
+        self,
+        name: str,
+        q: float,
+        rng: np.random.Generator,
+        mixed: bool,
+        types: dict[str, list[Building]] | None = None,
+    ) -> Building:
         """Pick the class of a building type at the base's level `q` in [0, 1], or at any level for a mixed base."""
-        levels = self.types[name]
+        levels = (types or self.types)[name]
         if mixed:
             return levels[int(rng.integers(len(levels)))]
         k = q * (len(levels) - 1) + rng.normal(0, self.config.level_spread * len(levels))
         return levels[int(np.clip(round(k), 0, len(levels) - 1))]
 
     def _packed(
-        self, free: np.ndarray, rng: np.random.Generator, roster: list[Building]
+        self,
+        free: np.ndarray,
+        rng: np.random.Generator,
+        roster: list[Building],
+        world: str = "day",
     ) -> tuple[list[_Item], set[tuple[int, int]]]:
         """Lay a base the way players build one: walls around and across a square, its buildings packed inside, gravestones between them.
 
@@ -451,13 +709,14 @@ class VillageRenderer:
             spot = spot or self._place(free, n, rng, compact=False)
             if spot is not None:
                 items.append(self._item(b, spot, rng))
-        for pic in self._sample(self.tombstones, cfg.tombstones, rng):
-            for _ in range(10):
-                i, j = int(rng.integers(ai, ai + s)), int(rng.integers(aj, aj + s))
-                if free[i, j]:
-                    free[i, j] = False
-                    items.append(_Item(self._picture(pic), i, j, 1))
-                    break
+        if world == "day":
+            for pic in self._sample(self.tombstones, cfg.tombstones, rng):
+                for _ in range(10):
+                    i, j = int(rng.integers(ai, ai + s)), int(rng.integers(aj, aj + s))
+                    if free[i, j]:
+                        free[i, j] = False
+                        items.append(_Item(self._picture(pic), i, j, 1))
+                        break
         return items, cells
 
     def _walls(
@@ -466,15 +725,17 @@ class VillageRenderer:
         rng: np.random.Generator,
         q: float,
         cells: set[tuple[int, int]] | None = None,
+        world: str = "day",
     ) -> list[_Item]:
         """Lay wall pieces on `cells`, or on straight runs and rings of free tiles, each piece linked to its neighbours, near the base's level `q`."""
         if cells is None:
             cells = self._wall_cells(free, rng)
-        if not cells or not self.walls:
+        walls = self.night_walls if world == "night" else self.walls
+        if not cells or not walls:
             return []
-        levels = sorted(self.walls)
+        levels = sorted(walls)
         k = round(q * (len(levels) - 1) + rng.normal(0, 1))
-        pieces = self.walls[levels[int(np.clip(k, 0, len(levels) - 1))]]
+        pieces = walls[levels[int(np.clip(k, 0, len(levels) - 1))]]
         items = []
         for i, j in cells:
             free[i, j] = False
@@ -504,12 +765,16 @@ class VillageRenderer:
                     cells.add(c)
         return cells
 
-    def _clutter(self, free: np.ndarray, rng: np.random.Generator) -> list[_Item]:
+    def _clutter(
+        self, free: np.ndarray, rng: np.random.Generator, world: str = "day"
+    ) -> list[_Item]:
         """Scatter obstacles, mostly in the outer strip, and decorations on free tiles."""
         cfg = self.config
         items = []
-        jobs = [(p, True) for p in self._sample(self.obstacles, cfg.obstacles, rng)]
-        jobs += [(p, False) for p in self._sample(self.decorations, cfg.decorations, rng)]
+        obstacles = self.night_obstacles if world == "night" else self.obstacles
+        decorations = self.night_decorations if world == "night" else self.decorations
+        jobs = [(p, True) for p in self._sample(obstacles, cfg.obstacles, rng)]
+        jobs += [(p, False) for p in self._sample(decorations, cfg.decorations, rng)]
         for pic, obstacle in jobs:
             n = int(pic["footprint"][0]) if pic.get("footprint") else None
             if n is None:
@@ -534,17 +799,24 @@ class VillageRenderer:
 
     # Drawing.
 
-    def _ground(self, rng: np.random.Generator, t: float, centre: tuple[float, float]) -> Image.Image:
+    def _ground(
+        self,
+        rng: np.random.Generator,
+        t: float,
+        centre: tuple[float, float],
+        world: str = "day",
+    ) -> Image.Image:
         """Return the ground under the screen at `t` px per tile with the map's centre at `centre`."""
         cfg = self.config
         f = t / REF_TILE
         w, h = round(SCREEN_W / f), round(SCREEN_H / f)
         ox, oy = centre[0] / f, centre[1] / f  # the map's centre on the reference canvas
         canvas = Image.new("RGBA", (w, h), tuple(int(c) for c in rng.integers(20, 90, 3)) + (255,))
-        for image, (ax, ay) in self.grounds[int(rng.integers(len(self.grounds)))]:
+        grounds = self.night_grounds if world == "night" else self.grounds
+        for image, (ax, ay) in grounds[int(rng.integers(len(grounds)))]:
             _composite(canvas, image, round(ox - ax), round(oy - ay))
         ground = canvas.resize((SCREEN_W, SCREEN_H), Image.Resampling.BILINEAR)
-        if self.editor_ground is not None and _chance(rng, cfg.p_editor_ground):
+        if world == "day" and self.editor_ground is not None and _chance(rng, cfg.p_editor_ground):
             # The editor's floor, without its tray and buttons, laid over the map.
             e = t / self.EDITOR_TILE
             ex, ey = self.EDITOR_CENTRE
@@ -579,7 +851,7 @@ class VillageRenderer:
         cfg = self.config
         taken = np.zeros((MAP_TILES + 2, MAP_TILES + 2), bool)
         for it in items:
-            if it.label >= 0:
+            if it.is_building:
                 taken[it.i0 : it.i0 + it.n + 2, it.j0 : it.j0 + it.n + 2] = True
         zone = taken[1:-1, 1:-1]
         # Each screen pixel's tile, inverting `_corner`: x gives i + j, y gives j - i.
@@ -620,11 +892,176 @@ class VillageRenderer:
         size = max(7, round(w * rng.uniform(0.26, 0.4)))
         draw.text((cx, cy + 1.25 * r), name, font=self.font(rng, size), fill=fill, anchor="mm", stroke_width=max(1, size // 8), stroke_fill=(30, 25, 30))
 
+    def _bubble_img(self, file: str) -> Image.Image | None:
+        if self.bubbles_dir is None:
+            return None
+        cached = self._bubble_cache.get(file)
+        if cached is not None:
+            return cached
+        path = self.bubbles_dir / file
+        if not path.is_file():
+            return None
+        with Image.open(path) as im:
+            out = im.convert("RGBA")
+        self._bubble_cache[file] = out
+        return out
+
+    def _pick_bubble(
+        self, name: str, rng: np.random.Generator, world: str
+    ) -> tuple[str, int] | None:
+        detectable = self._world_bubbles[world]
+        overlays = self._world_overlays[world]
+        matched = [detectable[r] for r in _COLLECTOR_BUBBLES.get(name, ()) if r in detectable]
+        if matched and _chance(rng, 0.65):
+            bub = matched[int(rng.integers(len(matched)))]
+            return bub.file, bub.index
+        if not _chance(rng, 0.14):
+            return None
+        general = [
+            b
+            for k, b in detectable.items()
+            if k in {"upgrade_available", "generic_claim", "generic_notification", "day_villager_ready"}
+        ]
+        if overlays and (_chance(rng, 0.45) or not general):
+            ov = overlays[int(rng.integers(len(overlays)))]
+            return str(ov["file"]), -2
+        if general:
+            bub = general[int(rng.integers(len(general)))]
+            return bub.file, bub.index
+        return None
+
+    def _place_bubbles(
+        self,
+        screen: Image.Image,
+        targets: list[tuple[str, tuple[float, float, float, float]]],
+        cover: np.ndarray | None,
+        rng: np.random.Generator,
+        world: str,
+    ) -> tuple[list[tuple[float, float, float, float]], list[int]]:
+        """Composite matching overhead bubbles and overlays above buildings and return visible bubble boxes."""
+        if self.bubbles_dir is None or not targets:
+            return [], []
+        jobs: list[tuple[str, int, tuple[float, float, float, float]]] = []
+        for name, box in targets:
+            picked = self._pick_bubble(name, rng, world)
+            if picked is not None:
+                jobs.append((picked[0], picked[1], box))
+        edge_pool = [
+            b
+            for k, b in self._world_bubbles[world].items()
+            if k
+            in {
+                "boat",
+                "day_boat_notice",
+                "night_boat_notice",
+                "day_capital_resource",
+                "day_capital_resource_full",
+                "night_cart_attacked",
+            }
+        ]
+        for _ in range(2):
+            if edge_pool and _chance(rng, 0.45):
+                edge_bub = edge_pool[int(rng.integers(len(edge_pool)))]
+                bx = float(rng.uniform(70, 260)) if _chance(rng, 0.5) else float(rng.uniform(1340, 1530))
+                by = float(rng.uniform(220, 580))
+                jobs.append((edge_bub.file, edge_bub.index, (bx - 20, by, bx + 20, by + 40)))
+
+        used: list[tuple[float, float, float, float]] = []
+        boxes: list[tuple[float, float, float, float]] = []
+        labels: list[int] = []
+        for file, label, (bx1, by1, bx2, _) in jobs:
+            im = self._bubble_img(file)
+            if im is None:
+                continue
+            sc = float(rng.uniform(0.86, 1.08))
+            bw, bh = max(8, round(im.width * sc)), max(8, round(im.height * sc))
+            resized = im.resize((bw, bh), Image.Resampling.BILINEAR)
+            cx = (bx1 + bx2) / 2 + float(rng.uniform(-6.0, 6.0))
+            x0 = round(cx - bw / 2)
+            y0 = round(by1 + float(rng.uniform(-4.0, 0.25 * bh)) - bh)
+            dx, dy = max(0, x0), max(0, y0)
+            sx, sy = dx - x0, dy - y0
+            cw, ch = min(bw - sx, SCREEN_W - dx), min(bh - sy, SCREEN_H - dy)
+            if cw < 6 or ch < 6:
+                continue
+            cand = (float(dx), float(dy), float(dx + cw), float(dy + ch))
+            if any(abs((cand[0] + cand[2]) - (u[0] + u[2])) < 52 and abs((cand[1] + cand[3]) - (u[1] + u[3])) < 52 for u in used):
+                continue
+            crop = resized.crop((sx, sy, sx + cw, sy + ch))
+            alpha_crop = np.asarray(crop)[..., 3] > 128
+            whole = max(float((np.asarray(resized)[..., 3] > 128).sum()), 1.0)
+            uncovered = float(alpha_crop.sum()) / whole
+            if uncovered < self.config.min_partial:
+                continue
+            screen.paste(crop, (dx, dy), crop)
+            used.append(cand)
+            if label < 0:
+                continue
+            shown_mask = alpha_crop if cover is None else (alpha_crop & ~cover[dy : dy + ch, dx : dx + cw])
+            seen = float(shown_mask.sum()) / whole
+            ys, xs = np.nonzero(shown_mask if seen >= self.config.min_partial else alpha_crop)
+            if not len(xs):
+                continue
+            boxes.append((
+                max(cand[0], dx + float(xs.min()) - 1.0),
+                max(cand[1], dy + float(ys.min()) - 1.0),
+                min(cand[2], dx + float(xs.max()) + 2.0),
+                min(cand[3], dy + float(ys.max()) + 2.0),
+            ))
+            labels.append(label if seen >= self.config.min_visible else -1)
+        return boxes, labels
+
+    def _collect_building_boxes(
+        self,
+        items: list[_Item],
+        ids: np.ndarray,
+        boxed: list[tuple[int, tuple[float, float, float, float], int]],
+        cover: np.ndarray | None,
+        f: float,
+    ) -> tuple[list[tuple[float, float, float, float]], list[int]]:
+        cfg = self.config
+        boxes: list[tuple[float, float, float, float]] = []
+        labels: list[int] = []
+        if not boxed:
+            return boxes, labels
+        on_screen = np.asarray(Image.fromarray(ids).resize((SCREEN_W, SCREEN_H), Image.Resampling.NEAREST))
+        shown = on_screen if cover is None else np.where(cover, 0, on_screen)
+        counts = np.bincount(shown.ravel(), minlength=len(items) + 1)
+        uncovered = np.bincount(on_screen.ravel(), minlength=len(items) + 1)
+        for k, (x1, y1, x2, y2), label in boxed:
+            whole = max(float(items[k - 1].picture.mask.sum()) * f * f, 1.0)
+            seen = counts[k] / whole
+            if seen < cfg.min_partial:
+                if uncovered[k] / whole < cfg.min_partial:
+                    continue
+                shown_k, label = on_screen, -1
+            else:
+                shown_k = shown
+            sx1, sy1 = max(0, int(x1 * f)), max(0, int(y1 * f))
+            sx2, sy2 = min(SCREEN_W, int(np.ceil(x2 * f))), min(SCREEN_H, int(np.ceil(y2 * f)))
+            ys, xs = np.nonzero(shown_k[sy1:sy2, sx1:sx2] == k)
+            if not len(xs):
+                continue
+            if seen > 0.97:
+                xs, ys = np.asarray([0, sx2 - sx1 - 3]), np.asarray([0, sy2 - sy1 - 3])
+            box = (
+                max(x1 * f, sx1 + xs.min() - 1.0),
+                max(y1 * f, sy1 + ys.min() - 1.0),
+                min(x2 * f, sx1 + xs.max() + 2.0),
+                min(y2 * f, sy1 + ys.max() + 2.0),
+            )
+            if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+                continue
+            boxes.append(box)
+            labels.append(label if seen >= cfg.min_visible and label >= 0 else -1)
+        return boxes, labels
+
     def render(
         self,
         rng: np.random.Generator,
         buildings: bool = True,
         cover: np.ndarray | None = None,
+        world: str = "day",
     ) -> tuple[Image.Image, np.ndarray, np.ndarray]:
         """Draw one village screen.
 
@@ -632,25 +1069,26 @@ class VillageRenderer:
             rng: Source of randomness.
             buildings: Whether to put buildings on it, or only walls and clutter.
             cover: A `(900, 1600)` bool mask of what the caller will draw over the village; a building hidden under it is boxed by what stays visible.
+            world: Which village ground and asset set to render (`"day"` or `"night"`).
 
         Returns:
-            The RGB screen, the buildings' boxes as `(n, 4)` `x1, y1, x2, y2` screen pixels, and their class indices; -1 marks a building too hidden to charge a detector for.
+            The RGB screen, the detectable boxes as `(n, 4)` `x1, y1, x2, y2` screen pixels, and their class indices; -1 marks an object too hidden to charge a detector for.
         """
         cfg = self.config
         t = float(rng.uniform(*cfg.tile_px))
         centre = (float(rng.uniform(*cfg.centre_x)), float(rng.uniform(*cfg.centre_y)))
-        screen = self._ground(rng, t, centre)
+        screen = self._ground(rng, t, centre, world=world)
         free = np.ones((MAP_TILES, MAP_TILES), bool)
         # The base's level, which every building and wall follows.
         q = float(rng.random())
-        roster = self._roster(rng, q, _chance(rng, cfg.p_mixed_levels)) if buildings else []
+        roster = self._roster(rng, q, _chance(rng, cfg.p_mixed_levels), world=world) if buildings else []
         if buildings and _chance(rng, cfg.p_packed):
-            items, cells = self._packed(free, rng, roster)
-            items += self._walls(free, rng, q, cells)
+            items, cells = self._packed(free, rng, roster, world=world)
+            items += self._walls(free, rng, q, cells, world=world)
         else:
             items = self._buildings(free, rng, roster)
-            items += self._walls(free, rng, q)
-        items += self._clutter(free, rng)
+            items += self._walls(free, rng, q, world=world)
+        items += self._clutter(free, rng, world=world)
         items.sort(key=lambda it: it.depth)
         if buildings and _chance(rng, cfg.p_zone):
             screen = self._zone(screen, items, t, centre, rng)
@@ -662,6 +1100,7 @@ class VillageRenderer:
         ids = np.zeros((h, w), np.int16)
         patches = ImageDraw.Draw(layer)
         boxed: list[tuple[int, tuple[float, float, float, float], int]] = []
+        bubble_targets: list[tuple[str, tuple[float, float, float, float]]] = []
         for k, it in enumerate(items, start=1):
             pic = it.picture
             bx, by = _corner(it.i0 + it.n, it.j0, REF_TILE)
@@ -679,51 +1118,23 @@ class VillageRenderer:
             m = pic.mask[y0 - y : min(h, y + pic.image.height) - y, x0 - x : min(w, x + pic.image.width) - x]
             region = ids[y0 : y0 + m.shape[0], x0 : x0 + m.shape[1]]
             region[m] = k if it.label >= 0 else 0
+            if it.is_building and pic.box is not None:
+                b = pic.box
+                screen_box = ((x + b[0]) * f, (y + b[1]) * f, (x + b[2]) * f, (y + b[3]) * f)
+                bubble_targets.append((it.name, screen_box))
             if it.label >= 0 and pic.box is not None:
                 b = pic.box
                 boxed.append((k, (x + b[0], y + b[1], x + b[2], y + b[3]), it.label))
         layer = layer.resize((SCREEN_W, SCREEN_H), Image.Resampling.BILINEAR)
         screen.paste(layer, (0, 0), layer)
         for _, (x1, y1, x2, y2), label in boxed:
-            if self.names.get(label) == _CLAN_BADGE and _chance(rng, cfg.p_badge):
+            if world == "day" and self.names.get(label) == _CLAN_BADGE and _chance(rng, cfg.p_badge):
                 self._badge(screen, (x1 * f, y1 * f, x2 * f, y2 * f), rng)
 
-        boxes, labels = [], []
-        if boxed:
-            on_screen = np.asarray(
-                Image.fromarray(ids).resize((SCREEN_W, SCREEN_H), Image.Resampling.NEAREST)
-            )
-            shown = on_screen if cover is None else np.where(cover, 0, on_screen)
-            counts = np.bincount(shown.ravel(), minlength=len(items) + 1)
-            uncovered = np.bincount(on_screen.ravel(), minlength=len(items) + 1)
-            for k, (x1, y1, x2, y2), label in boxed:
-                whole = max(float(items[k - 1].picture.mask.sum()) * f * f, 1.0)
-                seen = counts[k] / whole
-                if seen < cfg.min_partial:
-                    # Mostly under the HUD or the card row, where it still shows dimmed or in gaps: a box no detection is charged for.
-                    if uncovered[k] / whole < cfg.min_partial:
-                        continue
-                    shown_k, label = on_screen, -1
-                else:
-                    shown_k = shown
-                # The box is the picture's extent, shrunk to the part neither covered nor off screen.
-                sx1, sy1 = max(0, int(x1 * f)), max(0, int(y1 * f))
-                sx2, sy2 = min(SCREEN_W, int(np.ceil(x2 * f))), min(SCREEN_H, int(np.ceil(y2 * f)))
-                ys, xs = np.nonzero(shown_k[sy1:sy2, sx1:sx2] == k)
-                if not len(xs):
-                    continue
-                if seen > 0.97:
-                    xs, ys = np.asarray([0, sx2 - sx1 - 3]), np.asarray([0, sy2 - sy1 - 3])
-                box = (
-                    max(x1 * f, sx1 + xs.min() - 1.0),
-                    max(y1 * f, sy1 + ys.min() - 1.0),
-                    min(x2 * f, sx1 + xs.max() + 2.0),
-                    min(y2 * f, sy1 + ys.max() + 2.0),
-                )
-                if box[2] - box[0] < 4 or box[3] - box[1] < 4:
-                    continue
-                boxes.append(box)
-                labels.append(label if seen >= cfg.min_visible and label >= 0 else -1)
+        boxes, labels = self._collect_building_boxes(items, ids, boxed, cover, f)
+        b_boxes, b_labels = self._place_bubbles(screen, bubble_targets, cover, rng, world)
+        boxes += b_boxes
+        labels += b_labels
         return (
             screen,
             np.asarray(boxes, np.float32).reshape(-1, 4),

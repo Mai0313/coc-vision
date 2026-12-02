@@ -12,6 +12,53 @@ All metrics below are measured on the fixed `107`-screen exam set (`1,078` home-
 | `v4` (`v4c`, champion)  | `experiment=village_v4`      | `mobilenetv4_conv_medium.e500_r256_in1k`, `CoC-RepNet` (`decoupled=true`, `detail_fusion=true`, `reparam_head=true`, `type_loss_weight=0.35`, `min_sigma_scale=0.75`, `label_smoothing=0.01`), fresh `init_weights=null` on `pseudo-v3` | `27.4 / 27.4 ms` (`1.53x` faster than `v3`)   | `1,033 / 8 / 37`                      | **`0.9415` / `0.9612`** (overall `0.9317` #1)     | Hit `v4` data ceiling (`95.8%`), recovered `2x2` (`146/163`), `tiles 96/99` (`99/99` @0.3), `editor 142/146`, `0` wrong on all standard unit types (`8` on unseen `skin`)                 |
 | `v5` (`v5b`, champion)  | `experiment=village_v5`      | `mobilenetv4_conv_medium.e500_r256_in1k`, `CoC-RepNet` + Quality Focal (`quality_focal=true`) + CIoU (`ciou_loss=true`) + EMA (`ema_decay=0.999`), `real_share=0.45`, fresh `init_weights=null` on `pseudo-v4`                          | **`27.2 / 26.8 ms`** (`CPUExecutionProvider`) | **`1,041 / 10 / 27`**                 | **`0.9490` / `0.9609`** (overall **`0.9396`** #1) | `171,129` `pseudo-v4` labels (`-62%` ignored boxes vs `pseudo-v3`); new all-time overall `mAP50` (`0.9396`), `1,041 / 1,078` @0.7 (`1,050 / 1,078` @0.3), `false=42`, zero added CPU cost |
 | `v5_lite` (`v5d`, lite) | `experiment=village_v5_lite` | `mobilenetv4_conv_small.e2400_r224_in1k`, `CoC-RepNet` + Quality Focal + CIoU + EMA (`ema_decay=0.999`), `real_share=0.45`, `12` epochs, fresh `init_weights=null` on `pseudo-v5`                                                       | **`16.5 / 16.1 ms`** (`60.5 FPS`)             | `1,039 / 10 / 29`                     | `0.9381` / **`0.9634`** (overall `0.9124`)        | Low-latency lite tier distilled from `v5` (`173,464` `pseudo-v5` labels); all-time #1 `building_types mAP50` (`0.9634`) and `2x2` (`154/163`) at `1.7x` lower latency than `v5`           |
+| `v6` (`v6c`, flagship)  | `experiment=village_v6`      | `mobilenetv4_conv_medium.e500_r256_in1k`, `CoC-RepNet` (`width=160`), `16` epochs, `anneal_epochs=0`, `real_share=0.45`, `659` classes on `20261203_village_v6_20k` + `pseudo-v5`                                                       | **`31.1 / 30.7 ms`** (`CPUExecutionProvider`) | **`1,044 / 9 / 25`**                  | `0.9330` / `0.9489` (overall **`0.9350`**)        | All-time high `2,066` exam hits (`F=38`, `ed=145/146`, `tl=98/99`, `dn=21/21`), Night battle FP `11 -> 0`, `28`-class bubbles `0.9836 mAP50`, Guardian Shrine matte cleanup               |
+| `v6_lite` (`v6e`, lite) | `experiment=village_v6_lite` | `mobilenetv4_conv_small.e2400_r224_in1k`, `CoC-RepNet` (`width=128`), `12` epochs, `anneal_epochs=0`, `real_share=0.45`, `659` classes on `20261203_village_v6_20k` + `pseudo-v6` (`174,281` boxes)                                     | **`15.6 / 15.8 ms`** (`63.4 FPS`)             | `1,037 / 8 / 33`                      | **`0.9430`** / `0.9633` (overall **`0.9264`**)    | `+0.0140` overall `mAP50` over `v5_lite`, false boxes halved (`60 -> 31`), Night battle FP `23 -> 0`, and `eval300` bubbles `0.9913 mAP50` (`2,581/0/103`)                                |
+
+## `v6` Exploratory Runs (`659` Classes + PR #29 GPU Batch Augmentation)
+
+After PR `#29` (`Closes #28`) moved capture degradations/jitter to GPU batch ops (`18.5 GB -> 6.99 GB` host RAM, `690 s -> 400 s` Epoch 0 at `num_workers=2`), six `v6` runs evaluated `28` overhead bubble classes (`raw/art/bubbles/19.32.4`), Night-world synthetic clutter (`world="night"`, `label=-2`), additive black-matte sprite cleanup, annealing calibration, spatial hybrid attention, wider `width=160` heads, and soft distillation (`teacher_ckpt`). Bubble generalization was scored on held-out `synthetic/20261203_village_v6_eval300` (`2,684` GT bubbles, `scope="bubbles"`).
+
+### `v6a`: `width=128` + `anneal_epochs=2` Control (`pseudo-v5`, `12` ep)
+
+- **Why tested**: Baseline `v5` network size extended to `659` classes with final-2-epoch augmentation annealing.
+- **Result**: `26.9 / 27.0 ms` CPU (`29.72 MB`); `@0.7`: overall `0.9266` (`2,059/17/90, F=45`), `village 0.9303` (`1,043/9/26, F=42`), `type 0.9463` (`1,050/2`), `bat 746/F=0`; `@0.3`: `2,072` (`bat 749/F=0`); `eval300` bubbles `@0.7`: **`0.9893`** (`2,575/0/109/F=4`).
+- **Disposition**: Replaced (`anneal_epochs=2` sharpened scores on unannotated occluded edge buildings, raising `village` `false` to `42` vs `34` un-annealed).
+
+### `v6b`: `MobileNetV4-Hybrid-Medium` Spatial Self-Attention (`pseudo-v5`, `12` ep, `anneal_epochs=0`)
+
+- **Why tested**: Evaluate `mobilenetv4_hybrid_medium.ix_e550_r256_in1k` spatial self-attention with un-annealed training.
+- **Result**: `50.0 / 49.9 ms` CPU (`35.58 MB`); `@0.7`: overall `0.9342` (`2,058/17/91, F=40`), **`village 0.9518`** (**`1,045/9/24`**, `F=36`, **`2x2=155`** all-time #1), **`type 0.9623`** (`1,052/2`), `bat 746/F=0`, `skW=4`; `@0.3`: `village 1,052/9/17`, `type 1,059/2 (98.24%)`; `eval300` bubbles `@0.7`: `0.9839` (`2,575/0/109/F=7`).
+- **Disposition**: Used as the `pseudo-v6` relabeller (`174,281` labelled / `2,282` ignored across the 2,001 scout frames vs `pseudo-v5`'s `173,464 / 3,709`), not promoted to serving default due to `49.9 ms` CPU latency.
+- **Reproduce**:
+
+```bash
+uv run --no-sync train experiment=village_v6 model.net.backbone=mobilenetv4_hybrid_medium.ix_e550_r256_in1k model.net.width=128 trainer.max_epochs=12 tags=[village,v6,v6b,hybrid]
+```
+
+### `v6c`: Promoted as `village_v6` (`conv_medium`, `width=160`, `16` ep, `pseudo-v5`)
+
+- **Why tested**: Widen FPN/head towers (`width=160`) to absorb `659` classes without `hybrid_medium` latency cost.
+- **Result**: **`31.1 / 30.7 ms`** CPU (`30.43 MB`, `epoch_010.ckpt`); `@0.7`: **`overall 0.9350`**, **`2,066/24/76`** (all-time #1), **`F=38`**, `village 0.9330` (`1,044/9/25, F=34`), `type 0.9489` (`1,051/2`), `bat 746/F=0`, `ed 145`, `tl 98`, `dn 21/21`; `@0.3`: `2,076` (`bat 749/F=1, tl 99/99`); `eval300` bubbles `@0.7`: `0.9836` (`2,574/0/110/F=5`).
+- **Disposition**: Promoted as `experiment=village_v6`.
+
+### `v6d`: `width=160` Trained on `pseudo-v6` (`12` ep, `anneal_epochs=0`)
+
+- **Why tested**: Test whether `v6b`'s `pseudo-v6` labels transfer higher building accuracy into `width=160` `conv_medium`.
+- **Result**: `30.3 / 30.3 ms` CPU (`30.43 MB`); `@0.7`: overall `0.9280` (`2,060/14/92, F=42`), `village 0.9329` (`1,044/9/25, F=39`), **`type 0.9630`**, `bat 747/F=0` (`0` FP @0.3 too); `eval300` bubbles `@0.7`: **`0.9898`** (`2,594/0/90`).
+- **Disposition**: Kept as runner-up (`overall 0.9280` vs `v6c`'s `0.9350`).
+
+### `v6e`: Promoted as `village_v6_lite` (`conv_small`, `width=128`, `12` ep, `pseudo-v6`)
+
+- **Why tested**: Standalone lite tier trained on `pseudo-v6` (`teacher_ckpt=null`).
+- **Result**: **`15.6 / 15.8 ms`** CPU (`6.94 MB`); `@0.7`: **`overall 0.9264`**, `2,044/13/109`, **`F=31`**, **`village 0.9430`** (`1,037/8/33`), `type 0.9633` (`1,043/2`), `bat 746/F=0`; `@0.3`: `2,067` (`bat 749/F=3`, `4x4=83`); `eval300` bubbles `@0.7`: **`0.9913`** (`2,581/0/103/F=4`, `@0.3: 2,635/1/48`).
+- **Disposition**: Promoted as `experiment=village_v6_lite` (`data/dataset=village_v6_lite`).
+
+### `v6f`: Teacher Soft-Distilled `village_v6_lite` (`distill_weight=0.5`, `distill_temp=2.0` from `v6c`)
+
+- **Why tested**: Evaluate heatmap/classification soft distillation (`_distill_loss`) from `v6c` into `mobilenetv4_conv_small`.
+- **Result**: **`14.9 / 14.9 ms`** CPU (`6.94 MB`); `@0.7`: overall `0.9212` (`2,043/19/104, F=36`), `village 0.9357` (`1,032/10/36`), `type 0.9528`, **`bat 749/749 (100%, F=0)`**; `eval300` bubbles `@0.7`: **`0.9918`** (`2,613/0/71/F=4`, `@0.3: 2,648/1/35`).
+- **Disposition**: Not promoted as default (`v6e` scored higher on `@0.7` `overall` & `village` `mAP50` with fewer false boxes), while validating soft distillation on `battle` & `bubbles`.
 
 ## `v5` Exploratory Runs (`pseudo-v4` / `pseudo-v5`, fresh `init_weights=null`)
 

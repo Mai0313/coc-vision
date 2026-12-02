@@ -1,4 +1,5 @@
 from typing import Any
+from pathlib import Path
 
 import torch
 import pytest
@@ -364,3 +365,111 @@ def test_quality_focal_ciou_and_ema_save_smoothed_weights() -> None:
     assert resumed.net.heat.bias is not None
     assert float(resumed.net.heat.bias.item()) == pytest.approx(9.0)
     assert resumed.__dict__["_ema_updates"] == 8
+
+
+_THREE_WAY_LABELS = {
+    "classes": [
+        *_VILLAGE_LABELS["classes"],
+        {
+            "index": 3,
+            "key": "day/bubble/day_gold",
+            "name": "Gold",
+            "en": "Gold",
+            "world": "day",
+            "kind": "bubble",
+            "full": False,
+        },
+        {
+            "index": 4,
+            "key": "day/bubble/day_boat_notice",
+            "name": "BoatNotice",
+            "en": "Boat",
+            "world": "day",
+            "kind": "bubble",
+            "full": False,
+        },
+        {
+            "index": 5,
+            "key": "day/bubble/day_elixir_full",
+            "name": "Elixir",
+            "en": "Elixir",
+            "world": "day",
+            "kind": "bubble",
+            "full": True,
+        },
+    ]
+}
+
+
+def test_bubble_scope_filtering_and_name_formatting() -> None:
+    """Three-way scope masks isolate units, buildings, and bubbles independently."""
+    net = DetectNet(num_classes=6, pretrained=False, max_detections=5, min_score=0.05).eval()
+    module = DetectLitModule(net=net, optimizer=torch.optim.Adam, scheduler=None, num_classes=6)
+    module.set_labels(_THREE_WAY_LABELS)
+    assert module._name(3) == "Gold"
+    assert module._name(4) == "Boat Notice"
+    assert module._name(5) == "Elixir (Full)"
+
+    def dec(cls_idx: int) -> tuple[torch.Tensor, ...]:
+        logits = torch.full((1, 1, 6), -9.0)
+        logits[0, 0, cls_idx] = 9.0
+        return torch.tensor([[[0.1, 0.1, 0.3, 0.3]]]), torch.tensor([[0.9]]), logits
+
+    assert not len(module._frames_of(dec(3), _frame_batch("units", [0]))[0].boxes)
+    assert not len(module._frames_of(dec(3), _frame_batch("buildings", [1]))[0].boxes)
+    assert len(module._frames_of(dec(3), _frame_batch("bubbles", [3]))[0].boxes) == 1
+    assert module._frames_of(dec(3), _frame_batch("bubbles", [1]))[0].gt_labels.tolist() == [-1]
+
+
+def test_anneal_epochs_and_teacher_soft_distillation(tmp_path: Path) -> None:
+    """`anneal_epochs` disables augmentation near the end of fit, and teacher KD keeps checkpoints clean."""
+    torch.manual_seed(0)
+    teacher = DetectNet(num_classes=3, pretrained=False)
+    ckpt_path = tmp_path / "teacher.ckpt"
+    torch.save({"state_dict": {f"net.{k}": v for k, v in teacher.state_dict().items()}}, ckpt_path)
+
+    student = DetectNet(num_classes=3, pretrained=False)
+    teacher_holder = DetectNet(num_classes=3, pretrained=False)
+    module = DetectLitModule(
+        net=student,
+        optimizer=torch.optim.Adam,
+        scheduler=None,
+        num_classes=3,
+        anneal_epochs=2,
+        teacher_net=teacher_holder,
+        teacher_ckpt=str(ckpt_path),
+        distill_weight=0.5,
+        distill_temp=2.0,
+    )
+    module.setup("fit")
+    module.on_fit_start()
+    assert "_teacher" not in dict(module.named_modules())
+    assert all(k.startswith("net.") for k in module.state_dict())
+
+    images = torch.rand(2, 3, 64, 96)
+    targets = [
+        {"boxes": torch.tensor([[0.1, 0.4, 0.4, 0.9]]), "labels": torch.tensor([1])},
+        {"boxes": torch.tensor([[0.5, 0.2, 0.9, 0.8]]), "labels": torch.tensor([2])},
+    ]
+    module.log = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    loss = module.training_step((images, targets, torch.tensor([0, 0]), [{}, {}]), 0)
+    assert torch.isfinite(loss)
+
+    class _DummyDM:
+        def __init__(self) -> None:
+            self.calls: list[bool] = []
+
+        def set_augment(self, enabled: bool) -> None:
+            self.calls.append(enabled)
+
+    class _DummyTrainer:
+        max_epochs = 5
+        current_epoch = 2
+        datamodule = _DummyDM()
+
+    trainer: Any = _DummyTrainer()
+    module._trainer = trainer
+    module.on_train_epoch_start()
+    trainer.current_epoch = 3
+    module.on_train_epoch_start()
+    assert trainer.datamodule.calls == [True, False]

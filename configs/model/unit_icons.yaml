@@ -38,6 +38,11 @@ quality_focal: false
 ciou_loss: false
 ema_decay: 0.0
 review_limit: 30
+anneal_epochs: 0
+teacher_net: null
+teacher_ckpt: null
+distill_weight: 0.0
+distill_temp: 2.0
 
 # compile model for faster training with pytorch 2.0
 compile: false

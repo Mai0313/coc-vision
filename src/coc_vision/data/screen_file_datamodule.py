@@ -42,6 +42,7 @@ class ScreenFileDataModule(UnitIconDataModule):
         num_workers: Loader worker processes, each below normal priority.
         pin_memory: Whether to pin memory in data loaders.
         gpu_augment: Whether training runs image degradation and color jitter in batched GPU ops instead of CPU dataloader workers.
+        bubbles_dir: Optional directory of extracted overhead bubble indicators (`manifest.json`), or `None`.
 
     Raises:
         ValueError: If a screen or a source lies inside `eval_dir`.
@@ -68,6 +69,7 @@ class ScreenFileDataModule(UnitIconDataModule):
         num_workers: int = 2,
         pin_memory: bool = False,
         gpu_augment: bool = True,
+        bubbles_dir: str | None = None,
     ) -> None:
         # Plain types before the hyperparameters are saved: a checkpoint holding OmegaConf containers does not load with `weights_only=True`.
         synthetic_dirs = [str(d) for d in synthetic_dirs]
@@ -87,6 +89,7 @@ class ScreenFileDataModule(UnitIconDataModule):
             pin_memory=pin_memory,
             buildings_dir=buildings_dir,
             eval_dir=eval_dir,
+            bubbles_dir=bubbles_dir,
         )
         self.data_root = Path(data_root)
         self.synthetic_dirs = [Path(d) for d in synthetic_dirs]
@@ -208,6 +211,15 @@ class ScreenFileDataModule(UnitIconDataModule):
             msg = "ScreenFileDataModule.setup() must be called before train_dataloader()."
             raise RuntimeError(msg)
         return self._files_loader(self.data_train, batch_sampler=self._sampler)
+
+    def set_augment(self, enabled: bool) -> None:
+        """Toggle load-time degradations and cropping on training screen files."""
+        datasets = getattr(self.data_train, "datasets", (self.data_train,))
+        for ds in datasets:
+            sub = getattr(ds, "datasets", (ds,))
+            for item in sub:
+                if isinstance(item, ScreenFiles):
+                    item.set_augment(enabled)
 
     def val_dataloader(self) -> DataLoader[Any]:
         """Create and return the validation dataloader of labelled real screens.
