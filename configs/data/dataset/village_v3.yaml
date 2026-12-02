@@ -1,6 +1,6 @@
 # @package data
 
-# The data village v3 trained and chose its checkpoint on. A new data version is a new file here, selected with `data/dataset=<version>`; a data folder is never edited once a version names it.
+# The data `village_v3` trains and chooses its checkpoint on. A new dataset version is a new file here, selected with `data/dataset=<name>`; a data folder is never edited once a version names it.
 
 # synthetic sets written by `synthesize`, read as they are; nothing is drawn while training
 synthetic_dirs:

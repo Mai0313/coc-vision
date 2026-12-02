@@ -1,6 +1,6 @@
 _target_: coc_vision.data.unit_icon_datamodule.UnitIconDataModule
 icons_dir: ${paths.coc_data_dir}/raw/art/icons/19.32.4
-# labelled battle screens (shared with the card classifier) and labelled screens of other kinds, for testing
+# labelled battle screens and labelled menu screens, for testing
 battle_dir: ${paths.coc_data_dir}/eval/battle_cards
 exams_dir: ${paths.coc_data_dir}/eval/menus
 # screens kept apart from the test set; their battlefield (never their card row) fills the synthetic screens

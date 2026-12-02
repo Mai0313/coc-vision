@@ -1,14 +1,18 @@
 # @package _global_
 
 # to label real scout screens with a checkpoint into data/coc/labels/<name>/:
-# uv run --no-sync pseudo_label ckpt_path=/path/to/ckpt.ckpt name=20261201_scout_pseudo-v1
+# uv run --no-sync pseudo_label experiment=village_v4 ckpt_path=/path/to/ckpt.ckpt name=20261201_scout_pseudo-v1
 
 defaults:
-  - _self_
   - data: village
-  - model: detect_village
+  - model: village
+  - callbacks: none
+  - logger: null
+  - trainer: default
   - paths: default
   - hydra: default
+  - experiment: null
+  - _self_
 
   # optional local config for machine/user specific settings, excluded from version control
   - optional local: default

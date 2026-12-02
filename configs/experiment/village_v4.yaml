@@ -1,12 +1,12 @@
 # @package _global_
 
-# Train the modernized village detector (`dataset=v4`) from clean pretrained backbone weights, choosing the checkpoint on the real validation screens:
+# Fourth-generation village detector (CoC-RepNet + MobileNetV4-Medium, trained fresh from ImageNet on pseudo-v3):
 # uv run --no-sync train experiment=village_v4
 
 defaults:
   - override /data: village_files
-  - override /data/dataset: v4
-  - override /model: detect_village_v4
+  - override /data/dataset: village_v4
+  - override /model: village
   - override /callbacks: default
   - override /trainer: gpu
   - override /logger: [csv, tensorboard]
@@ -19,6 +19,14 @@ model:
   init_weights: null
   optimizer:
     lr: 0.001
+  label_smoothing: 0.01
+  type_loss_weight: 0.35
+  min_sigma_scale: 0.75
+  net:
+    backbone: mobilenetv4_conv_medium.e500_r256_in1k
+    decoupled: true
+    detail_fusion: true
+    reparam_head: true
 
 trainer:
   min_epochs: 1

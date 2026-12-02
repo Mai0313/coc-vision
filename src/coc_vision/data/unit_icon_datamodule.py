@@ -243,6 +243,25 @@ class UnitIconDataModule(LightningDataModule):
             village=self.village,
         )
 
+    def _exam_datasets(self) -> list[Dataset[Any]]:
+        """Return the configured real-screen exam datasets that exist on disk."""
+        exams: list[Dataset[Any]] = []
+        if self.battle_dir is not None and (self.battle_dir / "truth.json").is_file():
+            exams.append(BattleScreens(self.battle_dir, self.units, self.image_size))
+        if self.exams_dir is not None and (self.exams_dir / "labels.json").is_file():
+            exams.append(LabelledScreens(self.exams_dir, self.units, self.image_size))
+        if (
+            self.buildings
+            and self.building_exams_dir is not None
+            and (self.building_exams_dir / "labels.json").is_file()
+        ):
+            exams.append(
+                LabelledScreens(
+                    self.building_exams_dir, self.units, self.image_size, self.buildings
+                )
+            )
+        return exams
+
     def setup(self, stage: str | None = None) -> None:
         """Build the synthetic sets, the real test set when available, and the prediction set.
 
@@ -263,21 +282,7 @@ class UnitIconDataModule(LightningDataModule):
         if self.data_train is None:
             self.data_train = self.synthetic(self.train_size, seed=None)
             self.data_val = self.synthetic(self.val_size, seed=self.seed)
-            exams: list[Dataset[Any]] = []
-            if self.battle_dir is not None and (self.battle_dir / "truth.json").is_file():
-                exams.append(BattleScreens(self.battle_dir, self.units, self.image_size))
-            if self.exams_dir is not None and (self.exams_dir / "labels.json").is_file():
-                exams.append(LabelledScreens(self.exams_dir, self.units, self.image_size))
-            if (
-                self.buildings
-                and self.building_exams_dir is not None
-                and (self.building_exams_dir / "labels.json").is_file()
-            ):
-                exams.append(
-                    LabelledScreens(
-                        self.building_exams_dir, self.units, self.image_size, self.buildings
-                    )
-                )
+            exams = self._exam_datasets()
             self.data_test = ConcatDataset(exams) if exams else self.data_val
         # Only prediction reads `predict_dir`, so a machine without it can still train and test.
         if stage == "predict" and self.data_predict is None:

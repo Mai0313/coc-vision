@@ -3,16 +3,20 @@ from typing import Any, ClassVar
 from pathlib import Path
 
 from PIL import Image
+import hydra
 from hydra import compose, initialize
 import numpy as np
 import torch
 import pytest
+from lightning import Trainer
 from omegaconf import DictConfig, open_dict
 import rootutils
 from hydra.core.global_hydra import GlobalHydra
 from hydra.core.hydra_config import HydraConfig
 
+from coc_vision.eval import evaluate
 from coc_vision.train import train
+from coc_vision.export import export
 from coc_vision.pseudo_label import load_armies, write_split, exam_screens, label_screens
 from coc_vision.data.screen_file_datamodule import ScreenFileDataModule
 from coc_vision.data.components.screen_files import ScreenFiles, MixedBatches
@@ -325,7 +329,7 @@ def _compose(overrides: list[str], root: Path, out: Path) -> DictConfig:
     return cfg
 
 
-def test_v2b_trains_on_files_and_chooses_on_real_screens(
+def test_village_v2_trains_on_files_and_chooses_on_real_screens(
     tmp_path: Path, coc_village_dir: Path
 ) -> None:
     """Train from a synthetic set and labelled real screens with their ignore regions, validating on real screens, then start a second run from its weights."""
@@ -356,7 +360,7 @@ def test_v2b_trains_on_files_and_chooses_on_real_screens(
     _write_set(tmp_path / "synthetic" / "set-a", (1024, 576), synthetic)
     labels = _write_labels(tmp_path, "scout", (1600, 900), real, train=[0, 1, 2], val=[0, 1])
     overrides = [
-        "experiment=village_v2b",
+        "experiment=village_v2",
         f"data.synthetic_dirs=[{(tmp_path / 'synthetic' / 'set-a').as_posix()}]",
         f"data.train_lists=[{(labels / 'train.txt').as_posix()}]",
         f"data.val_lists=[{(labels / 'val.txt').as_posix()}]",
@@ -386,9 +390,9 @@ def test_v2b_trains_on_files_and_chooses_on_real_screens(
     assert all(torch.equal(weights[k], v) for k, v in start.items())
 
 
-def test_v2b_names_the_data_village_v2b_trained_on(tmp_path: Path) -> None:
-    """The dataset file selects the synthetic set and both lists of v2b, and a later version replaces them from the command line."""
-    cfg = _compose(["experiment=village_v2b"], tmp_path, tmp_path / "run")
+def test_village_experiments_bind_matching_datasets_and_task_defaults(tmp_path: Path) -> None:
+    """Dataset configs align with village generations and evaluate, export and pseudo_label compose cleanly from experiment=."""
+    cfg = _compose(["experiment=village_v2"], tmp_path, tmp_path / "run")
     assert [Path(d) for d in cfg.data.synthetic_dirs] == [
         tmp_path / "synthetic" / "20261201_village_20k"
     ]
@@ -396,14 +400,18 @@ def test_v2b_names_the_data_village_v2b_trained_on(tmp_path: Path) -> None:
     assert [Path(f) for f in cfg.data.train_lists] == [labels / "train.txt"]
     assert [Path(f) for f in cfg.data.val_lists] == [labels / "val.txt"]
     assert Path(cfg.data.eval_dir) == tmp_path / "eval"
-    other = _compose(["experiment=village_v2b", "data/dataset=v2b"], tmp_path, tmp_path / "run")
+    other = _compose(
+        ["experiment=village_v2", "data/dataset=village_v2"], tmp_path, tmp_path / "run"
+    )
     assert other.data.synthetic_dirs == cfg.data.synthetic_dirs
-    v3 = _compose(["experiment=village_v2b", "data/dataset=v3"], tmp_path, tmp_path / "run")
+    v3 = _compose(["experiment=village_v3"], tmp_path, tmp_path / "run")
     assert [Path(d) for d in v3.data.synthetic_dirs] == [
         tmp_path / "synthetic" / "20261201_village_20k"
     ]
     assert len(v3.data.train_lists) == 3
     assert len(v3.data.val_lists) == 3
+    assert v3.model.optimizer.lr == 0.0002
+    assert v3.model.net.decoupled is False
     v4 = _compose(["experiment=village_v4"], tmp_path, tmp_path / "run")
     assert [Path(d) for d in v4.data.synthetic_dirs] == [
         tmp_path / "synthetic" / "20261201_village_20k"
@@ -413,6 +421,91 @@ def test_v2b_names_the_data_village_v2b_trained_on(tmp_path: Path) -> None:
     assert v4.model.init_weights is None
     assert v4.model.net.detail_fusion is True
     assert v4.model.net.reparam_head is True
+
+    GlobalHydra.instance().clear()
+    with initialize(config_path="../configs"):
+        pseudo = compose(
+            config_name="pseudo_label.yaml",
+            overrides=["experiment=village_v4", "ckpt_path=x.ckpt", "name=test"],
+        )
+    assert pseudo.task_name == "pseudo_label"
+    assert pseudo.seed == 0
+    assert pseudo.model.net.detail_fusion is True
+
+
+def _configure_village_test_cfg(cfg: DictConfig, coc_village_dir: Path, out_dir: Path) -> None:
+    """Populate paths and lightweight test overrides for composed village eval/export configs."""
+    with open_dict(cfg):
+        cfg.paths.root_dir = str(rootutils.find_root(indicator=".project-root"))
+        cfg.paths.coc_data_dir = str(coc_village_dir)
+        cfg.paths.output_dir = str(out_dir)
+        cfg.paths.log_dir = str(out_dir)
+        cfg.model.num_classes = 14
+        cfg.model.net.pretrained = False
+        cfg.data.image_size = [160, 288]
+        cfg.data.batch_size = 4
+        cfg.data.num_workers = 0
+        cfg.data.pin_memory = False
+        cfg.extras.print_config = False
+        cfg.extras.enforce_tags = False
+
+
+def test_screen_file_datamodule_evaluates_and_exports_without_training_files(
+    tmp_path: Path, coc_village_dir: Path
+) -> None:
+    """`evaluate` and `export` run directly from `experiment=village_v4` without requiring synthetic or pseudo-label dirs on disk."""
+    pytest.importorskip("onnx")
+    pytest.importorskip("onnxscript")
+    pytest.importorskip("onnxruntime")
+
+    GlobalHydra.instance().clear()
+    with initialize(config_path="../configs"):
+        cfg_eval = compose(
+            config_name="eval.yaml",
+            return_hydra_config=True,
+            overrides=[
+                "experiment=village_v4",
+                "model.net.backbone=resnet18",
+                "ckpt_path=dummy.ckpt",
+            ],
+        )
+    _configure_village_test_cfg(cfg_eval, coc_village_dir, tmp_path / "eval")
+    with open_dict(cfg_eval):
+        cfg_eval.trainer.accelerator = "cpu"
+        cfg_eval.trainer.devices = 1
+        cfg_eval.trainer.precision = 32
+        cfg_eval.logger = None
+
+    dm = hydra.utils.instantiate(cfg_eval.data)
+    model = hydra.utils.instantiate(cfg_eval.model)
+    ckpt = tmp_path / "v4.ckpt"
+    trainer = Trainer(accelerator="cpu", devices=1, logger=False)
+    trainer.strategy.connect(model)
+    trainer.save_checkpoint(ckpt)
+    with open_dict(cfg_eval):
+        cfg_eval.ckpt_path = str(ckpt)
+    HydraConfig().set_config(cfg_eval)
+    metrics, _ = evaluate(cfg_eval)
+    assert "test/map50" in metrics
+
+    GlobalHydra.instance().clear()
+    with initialize(config_path="../configs"):
+        cfg_export = compose(
+            config_name="export.yaml",
+            return_hydra_config=True,
+            overrides=[
+                "experiment=village_v4",
+                "model.net.backbone=resnet18",
+                f"ckpt_path={ckpt}",
+            ],
+        )
+    _configure_village_test_cfg(cfg_export, coc_village_dir, tmp_path / "export")
+    with open_dict(cfg_export):
+        cfg_export.output_path = str(tmp_path / "export" / "v4.onnx")
+    HydraConfig().set_config(cfg_export)
+    exp_metrics, _ = export(cfg_export)
+    assert exp_metrics["samples"] == 4
+    assert dm is not None
 
 
 def test_load_armies_reads_single_and_multi_army_batches(tmp_path: Path) -> None:
@@ -536,3 +629,55 @@ def test_label_screens_matches_army_cards_and_omits_card_row_ignore(tmp_path: Pa
             ignore_regions=[],
             armies=[["UnknownUnit"]],
         )
+
+
+def test_screen_file_datamodule_test_fallback_and_predict_without_exams(
+    tmp_path: Path, coc_village_dir: Path
+) -> None:
+    """Standalone test stage falls back to `val_lists`, errors clearly when absent, and `predict_dir` still runs."""
+    val_root = tmp_path / "val_data"
+    lbl_dir = _write_labels(
+        val_root,
+        "s1",
+        (64, 36),
+        [
+            {
+                "file": "v.png",
+                "screen": "village",
+                "world": "day",
+                "boxes": [{"box": [10, 5, 30, 20], "unit": "Cannon_3", "style": "3x3"}],
+            }
+        ],
+        val=[0],
+    )
+    dm = ScreenFileDataModule(
+        icons_dir=str(coc_village_dir / "raw" / "art" / "icons" / "19.32.4"),
+        buildings_dir=str(coc_village_dir / "raw" / "art" / "buildings" / "19.32.4"),
+        data_root=str(val_root),
+        synthetic_dirs=[],
+        val_lists=[str(lbl_dir / "val.txt")],
+        image_size=(36, 64),
+        batch_size=1,
+        num_workers=0,
+    )
+    dm.setup("test")
+    assert len(dm.test_dataloader()) == 1
+
+    pred_dir = tmp_path / "pred"
+    pred_dir.mkdir()
+    Image.new("RGB", (64, 36)).save(pred_dir / "p.png")
+    dm_empty = ScreenFileDataModule(
+        icons_dir=str(coc_village_dir / "raw" / "art" / "icons" / "19.32.4"),
+        buildings_dir=str(coc_village_dir / "raw" / "art" / "buildings" / "19.32.4"),
+        data_root=str(val_root),
+        synthetic_dirs=[],
+        val_lists=[str(tmp_path / "missing_val.txt")],
+        predict_dir=str(pred_dir),
+        image_size=(36, 64),
+        batch_size=1,
+        num_workers=0,
+    )
+    with pytest.raises(RuntimeError, match="No exam datasets or validation split files"):
+        dm_empty.setup("test")
+    dm_empty.setup("predict")
+    assert len(dm_empty.predict_dataloader()) == 1
