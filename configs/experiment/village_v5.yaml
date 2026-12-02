@@ -1,0 +1,55 @@
+# @package _global_
+
+# Fifth-generation village detector (Quality Focal + CIoU + EMA + real_share=0.45, trained fresh from ImageNet on pseudo-v4):
+# uv run --no-sync train experiment=village_v5
+
+defaults:
+  - override /data: village_files
+  - override /data/dataset: village_v5
+  - override /model: village
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["village", "v5"]
+
+seed: 12345
+
+data:
+  real_share: 0.45
+
+model:
+  init_weights: null
+  optimizer:
+    lr: 0.001
+  label_smoothing: 0.01
+  type_loss_weight: 0.35
+  min_sigma_scale: 0.75
+  quality_focal: true
+  ciou_loss: true
+  ema_decay: 0.999
+  net:
+    backbone: mobilenetv4_conv_medium.e500_r256_in1k
+    decoupled: true
+    detail_fusion: true
+    reparam_head: true
+
+trainer:
+  min_epochs: 1
+  max_epochs: 10
+  precision: bf16-mixed
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/right"
+    mode: "max"
+  early_stopping: null
+
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "village"
+  aim:
+    experiment: "village"

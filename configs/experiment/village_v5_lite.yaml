@@ -1,0 +1,55 @@
+# @package _global_
+
+# Fifth-generation lite village detector (low-latency tier, trained fresh from ImageNet on pseudo-v5):
+# uv run --no-sync train experiment=village_v5_lite
+
+defaults:
+  - override /data: village_files
+  - override /data/dataset: village_v5_lite
+  - override /model: village
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["village", "v5", "lite"]
+
+seed: 12345
+
+data:
+  real_share: 0.45
+
+model:
+  init_weights: null
+  optimizer:
+    lr: 0.001
+  label_smoothing: 0.01
+  type_loss_weight: 0.30
+  min_sigma_scale: 0.70
+  quality_focal: true
+  ciou_loss: true
+  ema_decay: 0.999
+  net:
+    backbone: mobilenetv4_conv_small.e2400_r224_in1k
+    decoupled: true
+    detail_fusion: true
+    reparam_head: true
+
+trainer:
+  min_epochs: 1
+  max_epochs: 12
+  precision: bf16-mixed
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/right"
+    mode: "max"
+  early_stopping: null
+
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "village"
+  aim:
+    experiment: "village"
