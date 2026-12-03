@@ -59,6 +59,11 @@ class DetectLitModule(LightningModule):
         review_limit: Most screens on the review sheet.
         compile: Whether to compile `net` with `torch.compile` during fit setup.
         init_weights: A checkpoint of this module whose weights training starts from, or `None`; nothing else of it is taken, so the schedule starts over.
+        anneal_epochs: Final epochs in which load-time image augmentation is disabled (`0` keeps augmentation on throughout).
+        teacher_net: Optional `DetectNet` architecture used as a frozen soft-distillation teacher.
+        teacher_ckpt: Optional checkpoint path whose `net.*` weights populate `teacher_net`.
+        distill_weight: Multiplier on the soft distillation loss (`0.0` disables distillation).
+        distill_temp: Softmax temperature for active-cell class-logit KL distillation.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -79,10 +84,18 @@ class DetectLitModule(LightningModule):
         review_limit: int = 30,
         compile: bool = False,  # noqa: A002
         init_weights: str | None = None,
+        anneal_epochs: int = 0,
+        teacher_net: DetectNet | None = None,
+        teacher_ckpt: str | None = None,
+        distill_weight: float = 0.0,
+        distill_temp: float = 2.0,
     ) -> None:
         super().__init__()
-        self.save_hyperparameters(logger=False, ignore=["net", "optimizer", "scheduler"])
+        self.save_hyperparameters(
+            logger=False, ignore=["net", "teacher_net", "optimizer", "scheduler"]
+        )
         self.net = net
+        self.__dict__["_teacher"] = teacher_net
         self._optimizer_factory = (
             functools.partial(optimizer.func, *optimizer.args, **optimizer.keywords)
             if isinstance(optimizer, functools.partial)
@@ -105,6 +118,10 @@ class DetectLitModule(LightningModule):
         self.ciou_loss = ciou_loss
         self.ema_decay = ema_decay
         self.review_limit = review_limit
+        self.anneal_epochs = int(anneal_epochs)
+        self.teacher_ckpt = teacher_ckpt
+        self.distill_weight = float(distill_weight)
+        self.distill_temp = float(distill_temp)
         self.__dict__["_ema"] = None
         self.__dict__["_ema_updates"] = 0
         self.labels: dict[str, Any] | None = None
@@ -112,6 +129,7 @@ class DetectLitModule(LightningModule):
             "class_world", torch.zeros(num_classes, dtype=torch.long), persistent=False
         )
         self.class_building = [False] * num_classes
+        self.class_bubble = [False] * num_classes
         self.class_type = list(range(num_classes))
         self.train_loss = MeanMetric()
         self.val_loss = MeanMetric()
@@ -154,7 +172,8 @@ class DetectLitModule(LightningModule):
         world = torch.tensor([WORLDS.index(c["world"]) for c in classes], dtype=torch.long)
         self.class_world = world.to(self.class_world.device)
         self.class_building = [c.get("kind") == "building" for c in classes]
-        # A building's type is its name whatever the level; a unit is its own type.
+        self.class_bubble = [c.get("kind") == "bubble" for c in classes]
+        # A building's type is its name whatever the level; a unit or bubble is its own type.
         types: dict[str, int] = {}
         self.class_type = [
             types.setdefault(f"building/{c['name']}" if b else c["key"], len(types))
@@ -177,10 +196,13 @@ class DetectLitModule(LightningModule):
         return logits.masked_fill(other, float("-inf"))
 
     def setup(self, stage: str) -> None:
-        """Take the label map from the datamodule and compile the network if asked.
+        """Take the label map from the datamodule and prepare EMA, optional teacher, or compile.
 
         Args:
             stage: Lightning stage (`"fit"`, `"validate"`, `"test"`, or `"predict"`).
+
+        Raises:
+            ValueError: If distillation is enabled with `teacher_ckpt` while `teacher_net` is missing.
         """
         datamodule = getattr(self.trainer, "datamodule", None) if self._trainer else None
         labels = getattr(datamodule, "labels", None)
@@ -190,12 +212,25 @@ class DetectLitModule(LightningModule):
             ema = copy.deepcopy(self.net).eval()
             ema.requires_grad_(False)
             self.__dict__["_ema"] = ema
+        if stage == "fit" and self.distill_weight > 0.0 and self.teacher_ckpt:
+            teacher: DetectNet | None = self.__dict__.get("_teacher")
+            if teacher is None:
+                msg = "teacher_net must be provided when teacher_ckpt and distill_weight > 0 are set."
+                raise ValueError(msg)
+            ckpt = torch.load(self.teacher_ckpt, map_location="cpu", weights_only=True)
+            raw_state = ckpt.get("state_dict", ckpt)
+            net_keys = {
+                k.removeprefix("net."): v for k, v in raw_state.items() if k.startswith("net.")
+            }
+            teacher.load_state_dict(net_keys or raw_state, strict=True)
+            teacher.eval()
+            teacher.requires_grad_(False)
         if self._compile and stage == "fit":
             # Training and validation call `maps` and `decode` directly, past the module's `__call__`.
             self.net.maps = torch.compile(self.net.maps)
 
     def on_fit_start(self) -> None:
-        """Initialize EMA weights at the start of training when enabled."""
+        """Initialize EMA and optional frozen teacher weights at the start of training."""
         if self.ema_decay > 0.0:
             ema: DetectNet | None = self.__dict__.get("_ema")
             if ema is None:
@@ -209,6 +244,19 @@ class DetectLitModule(LightningModule):
                 self.__dict__["_ema_updates"] = int(self.__dict__.pop("_restored_ema_updates", 0))
             else:
                 self.__dict__["_ema_updates"] = 0
+        if (teacher := self.__dict__.get("_teacher")) is not None and self.distill_weight > 0.0:
+            teacher = teacher.to(self.device).eval()
+            teacher.requires_grad_(False)
+            self.__dict__["_teacher"] = teacher
+
+    def on_train_epoch_start(self) -> None:
+        """Disable load-time image augmentation for the final `anneal_epochs` epochs."""
+        if self.anneal_epochs <= 0 or not self._trainer:
+            return
+        max_epochs = int(self.trainer.max_epochs or 0)
+        datamodule = getattr(self.trainer, "datamodule", None)
+        if max_epochs > 0 and hasattr(datamodule, "set_augment"):
+            datamodule.set_augment(self.trainer.current_epoch < max_epochs - self.anneal_epochs)
 
     def _update_ema(self) -> None:
         ema: DetectNet | None = self.__dict__.get("_ema")
@@ -397,6 +445,33 @@ class DetectLitModule(LightningModule):
         loss = loss_heat + self.box_weight * loss_box + loss_cls
         return {"loss": loss, "heat": loss_heat, "box": loss_box, "cls": loss_cls}
 
+    def _distill_loss(self, s_maps: Maps, t_maps: Maps) -> torch.Tensor:
+        """Compute soft heatmap and sparse active-cell class-logit KL distillation loss."""
+        with torch.amp.autocast(s_maps[0].device.type, enabled=False):
+            s_heat = s_maps[0].float()
+            t_heat = t_maps[0].detach().float()
+            t_p = t_heat.sigmoid().clamp(1e-4, 1.0 - 1e-4)
+            s_p = s_heat.sigmoid()
+            w_heat = (t_p - s_p).abs().square()
+            loss_heat = (
+                w_heat * F.binary_cross_entropy_with_logits(s_heat, t_p, reduction="none")
+            ).sum() / (t_p > 0.2).float().sum().clamp(min=1.0)
+            mask = t_p[:, 0] > 0.1
+            if mask.any():
+                s_c = s_maps[2].permute(0, 2, 3, 1)[mask].float()
+                t_c = t_maps[2].detach().permute(0, 2, 3, 1)[mask].float()
+                w_c = t_p[:, 0][mask]
+                temp = self.distill_temp
+                kl = F.kl_div(
+                    F.log_softmax(s_c / temp, dim=-1),
+                    F.softmax(t_c / temp, dim=-1),
+                    reduction="none",
+                ).sum(dim=-1) * (temp * temp)
+                loss_cls = (kl * w_c).sum() / w_c.sum().clamp(min=1.0)
+            else:
+                loss_cls = s_maps[2].sum() * 0.0
+            return loss_heat + loss_cls
+
     def _frames_of(self, decoded: tuple[torch.Tensor, ...], batch: Batch) -> list[Frame]:
         """Turn a batch's decoded output into scored detections in each screen's pixels."""
         boxes, scores, logits = (d.float() for d in decoded)
@@ -405,19 +480,26 @@ class DetectLitModule(LightningModule):
         p, labels = probs.max(dim=2)
         frames = []
         building = torch.tensor(self.class_building, dtype=torch.bool, device=labels.device)
+        bubble = torch.tensor(self.class_bubble, dtype=torch.bool, device=labels.device)
+        unit = ~(building | bubble)
         building_cpu = torch.tensor(self.class_building, dtype=torch.bool)
+        bubble_cpu = torch.tensor(self.class_bubble, dtype=torch.bool)
+        unit_cpu = ~(building_cpu | bubble_cpu)
+        scope_masks = {
+            "units": (unit, unit_cpu),
+            "buildings": (building, building_cpu),
+            "bubbles": (bubble, bubble_cpu),
+        }
         for i, meta in enumerate(metas):
             w, h = meta["size"]
             scale = torch.tensor([w, h, w, h], dtype=torch.float32)
             keep = scores[i] > 0
             gt_labels = targets[i]["labels"].cpu()
-            # A screen whose labels cover only units (or only buildings) is not charged for the other kind.
-            if meta.get("scope") == "units":
-                keep &= ~building[labels[i]]
-                gt_labels = gt_labels.masked_fill(building_cpu[gt_labels.clamp(min=0)], -1)
-            elif meta.get("scope") == "buildings":
-                keep &= building[labels[i]]
-                gt_labels = gt_labels.masked_fill(~building_cpu[gt_labels.clamp(min=0)], -1)
+            # A screen whose labels cover only one kind is not charged for the others.
+            if (masks := scope_masks.get(str(meta.get("scope", "")))) is not None:
+                pred_mask, gt_mask = masks
+                keep &= pred_mask[labels[i]]
+                gt_labels = gt_labels.masked_fill(~gt_mask[gt_labels.clamp(min=0)], -1)
             frames.append(
                 Frame(
                     id=str(meta["id"]),
@@ -441,10 +523,16 @@ class DetectLitModule(LightningModule):
         self.val_map_best.reset()
 
     def on_after_batch_transfer(self, batch: Any, dataloader_idx: int) -> Any:  # noqa: ANN401
-        """Apply GPU batch degradations and color jitter during training when enabled on datamodule."""
+        """Apply GPU batch degradations and color jitter during non-annealed training epochs."""
         if self._trainer is not None and self.trainer.training:
             dm = getattr(self.trainer, "datamodule", None)
-            if getattr(dm, "gpu_augment", False):
+            max_epochs = int(self.trainer.max_epochs or 0)
+            annealing = (
+                self.anneal_epochs > 0
+                and max_epochs > 0
+                and self.trainer.current_epoch >= max_epochs - self.anneal_epochs
+            )
+            if getattr(dm, "gpu_augment", False) and not annealing:
                 batch = (degrade_and_jitter_batch(batch[0]), *batch[1:])
         return batch
 
@@ -459,7 +547,18 @@ class DetectLitModule(LightningModule):
             Loss tensor for backpropagation.
         """
         images, targets, _, _ = batch
-        losses = self._loss(self.net.maps(images), targets, *images.shape[-2:])
+        s_maps = self.net.maps(images)
+        losses = self._loss(s_maps, targets, *images.shape[-2:])
+        if (
+            (teacher := self.__dict__.get("_teacher")) is not None
+            and self.distill_weight > 0.0
+            and self.teacher_ckpt
+        ):
+            with torch.no_grad():
+                t_maps = teacher.maps(images)
+            loss_kd = self._distill_loss(s_maps, t_maps)
+            losses["loss"] = losses["loss"] + self.distill_weight * loss_kd
+            self.log("train/loss_kd", loss_kd, on_step=False, on_epoch=True)
         self.train_loss(losses["loss"])
         self.log("train/loss", self.train_loss, on_step=False, on_epoch=True, prog_bar=True)
         for key in ("heat", "box", "cls"):
@@ -562,6 +661,11 @@ class DetectLitModule(LightningModule):
         if c.get("kind") == "building":
             a, b = c["levels"]
             return f"{c['en']} {a}" if a == b else f"{c['en']} {a}-{b}"
+        if c.get("kind") == "bubble":
+            if c.get("name") == "BoatNotice":
+                return "Boat Notice"
+            en = str(c["en"])
+            return f"{en} (Full)" if c.get("full") and "full" not in en.lower() else en
         return str(c["en"])
 
     def _styles(self) -> dict[str, dict[str, int]]:

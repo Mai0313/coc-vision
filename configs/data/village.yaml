@@ -11,6 +11,8 @@ hud_dirs:
   - ${paths.coc_data_dir}/raw/screens/20261201_scout_farming
   - ${paths.coc_data_dir}/raw/screens/20261201_scout_armies
 editor_ground: ${paths.coc_data_dir}/raw/backgrounds/empty-base-edit-as-left.png
+# optional overhead bubble indicators (`raw/art/bubbles/19.32.4`); `null` keeps v1-v5 631-class schema
+bubbles_dir: null
 # real screens carry unboxed buildings, so none lends its battlefield any more
 backgrounds_dir: null
 village: {}

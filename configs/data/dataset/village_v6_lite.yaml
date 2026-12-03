@@ -1,0 +1,14 @@
+# @package data
+
+# The data `village_v6_lite` trains and chooses its checkpoint on (pseudo-v6 labels from the 659-class v6 teacher).
+
+synthetic_dirs:
+  - ${paths.coc_data_dir}/synthetic/20261203_village_v6_20k
+train_lists:
+  - ${paths.coc_data_dir}/labels/20261203_farming-1130_pseudo-v6/train.txt
+  - ${paths.coc_data_dir}/labels/20261203_farming-1201_pseudo-v6/train.txt
+  - ${paths.coc_data_dir}/labels/20261203_armies_pseudo-v6/train.txt
+val_lists:
+  - ${paths.coc_data_dir}/labels/20261203_farming-1130_pseudo-v6/val.txt
+  - ${paths.coc_data_dir}/labels/20261203_farming-1201_pseudo-v6/val.txt
+  - ${paths.coc_data_dir}/labels/20261203_armies_pseudo-v6/val.txt

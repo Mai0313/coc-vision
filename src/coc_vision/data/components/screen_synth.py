@@ -518,13 +518,26 @@ class ScreenRenderer:
         found = np.zeros((0, 4), np.float32), np.zeros(0, np.int64)
         if self.village is None:
             screen = self._screen(rng, world)
-        elif world == "day" and not menu:
-            hud = self.hud is not None and _chance(rng, self.config.p_hud)
-            screen, *found = self.village.render(rng, cover=self._cover if hud else self._band)
-            if hud:
-                self._lay_hud(screen, rng)
+        elif not menu:
+            if world == "day":
+                hud = self.hud is not None and _chance(rng, self.config.p_hud)
+                screen, *found = self.village.render(rng, cover=self._cover if hud else self._band)
+                if hud:
+                    self._lay_hud(screen, rng)
+            else:
+                has_night = self.village.has_night
+                screen, *found = self.village.render(
+                    rng,
+                    buildings=has_night,
+                    cover=self._band,
+                    world="night",
+                )
+                if not has_night:
+                    screen = self._tint(screen, rng, world)
         else:
-            screen = self._tint(self.village.render(rng, buildings=False)[0], rng, world)
+            screen = self._tint(
+                self.village.render(rng, buildings=False, world=world)[0], rng, world
+            )
         if menu:
             screen, boxes, labels = self._menu(screen, rng, world)
         else:

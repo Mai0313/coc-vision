@@ -99,6 +99,8 @@ def _draw(job: tuple[int, str, tuple[int, int], int]) -> dict[str, Any]:
             style = "building"
         elif c.get("kind") == "building":
             style = "{}x{}".format(*c["footprint"])
+        elif c.get("kind") == "bubble":
+            style = "bubble"
         else:
             style = "battle" if kind == "battle" else "tile"
         box = np.clip(np.asarray([x1 * sx, y1 * sy, x2 * sx, y2 * sy]), 0, [width, height] * 2)

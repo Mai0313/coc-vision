@@ -5,6 +5,7 @@ defaults:
 _target_: coc_vision.data.screen_file_datamodule.ScreenFileDataModule
 icons_dir: ${paths.coc_data_dir}/raw/art/icons/19.32.4
 buildings_dir: ${paths.coc_data_dir}/raw/art/buildings/19.32.4
+bubbles_dir: null
 # real exam and prediction screens, matching `data/village.yaml` so `evaluate`, `predict` and `export` run directly from any `experiment=village_v*`
 battle_dir: ${paths.coc_data_dir}/eval/battle_cards
 exams_dir: ${paths.coc_data_dir}/eval/menus

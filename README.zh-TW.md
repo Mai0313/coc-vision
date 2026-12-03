@@ -46,7 +46,8 @@ data/coc/
 ├── raw/                                     遊戲給的原始資料，不編輯
 │   ├── art/
 │   │   ├── icons/<遊戲版本>/                卡片圖，每個單位一張透明 PNG
-│   │   └── buildings/<遊戲版本>/            每棟建築、城牆、陷阱、障礙物與裝飾在村莊地圖上的圖
+│   │   ├── buildings/<遊戲版本>/            每棟建築、城牆、陷阱、障礙物與裝飾在村莊地圖上的圖
+│   │   └── bubbles/<遊戲版本>/              頂端採集器、升級、通知與對話框氣泡圖示
 │   ├── screens/<YYYYMMDD>_<來源>_<內容>/    一批真實畫面，未標註
 │   └── backgrounds/                         空村莊畫面
 ├── synthetic/<YYYYMMDD>_<名稱>_<數量>/      一組合成畫面，由本 repo 畫出
@@ -95,6 +96,10 @@ raw/art/buildings/19.32.4/
 每棟建築在村莊地圖上畫出的透明 PNG，採遊戲自己的比例（19.32.4 共 4,897 張）。`manifest.json` 有 `game_version`、`tile_units`（一格地圖佔多少圖片像素：56）與 `images`，每張圖一筆：`file`、`world`、`kind`（`building`、`wall`、`trap`、`obstacle`、`decoration` 或 `ground`，最後一種是村莊的草地與地板，屬於背景）、`name`、`en`、`zh`（遊戲沒命名時為 null）、`data_id`（同樣可為 null）、`class_id`、`levels`（外觀相同的第一與最後等級）、`variant`、`footprint`（以格數計的 `[寬, 高]`，`decoration` 與 `ground` 為 null）、`anchor`（`[x, y]`，圖片中其佔地後方角落所在的像素；見[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)）與 `export`。
 
 `variant` 為 `base` 表示一般圖片。會瞄準的防禦建築有 `turret00` 到 `turret15`（16 個方向），有第二種模式的另有 `alt_base` 與 `alt_turret00` 到 `alt_turret15`；礦場與儲存器有 `empty`、`half` 與 `full`；城牆件為 `post`、`link1` 到 `link3` 與 `corner*`。[村莊偵測器](#%E6%9D%91%E8%8E%8A%E5%81%B5%E6%B8%AC%E5%99%A8)的合成村莊畫面就是用這個資料夾畫的。
+
+### `raw/art/bubbles/<遊戲版本>/`
+
+從遊戲 UI 圖集切出的頂端氣泡與遮擋精靈（19.32.4 版 `manifest.json` 共 48 張：28 個可訓練 `bubble` 類別涵蓋資源採集器、儲金/水庫、部落寶庫、建築工人/實驗室狀態、商人、船隻與通知圖示，外加 20 個不計分 `event` / `bar` / `text_bubble` 遮擋覆蓋層）。`village_v6` 合圖時會將這些氣泡附著到對應建築、船隻錨點或隨機地面雜物上，並施加縮放與螢幕抖動。
 
 ### `raw/screens/<YYYYMMDD>_<來源>_<內容>/`
 
@@ -182,7 +187,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### 資料集版本
 
-`configs/data/dataset/<名稱>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<名稱>` 選用；`village_v2.yaml` 是 `village_v2` 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張），`village_v3.yaml` 改用三批 `pseudo-v2b` 偵查標註集（1,801 張訓練與 200 張驗證畫面，軍隊批附帶卡片列單位標註），`village_v4.yaml` 改採 `v3` 重標的同批切分（`pseudo-v3`），`village_v5.yaml` 改採 `v4c` 重標的 `pseudo-v4`（171,129 個標註框），而 `village_v5_lite.yaml` 使用 `v5` 重標的 `pseudo-v5`（173,464 個標註框）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
+`configs/data/dataset/<名稱>.yaml` 指定一次訓練讀的東西：`synthetic_dirs`、訓練用真實畫面的 `train_lists`，以及用來選 checkpoint 的 `val_lists`。新的資料版本就是在這裡加一個新檔案，用 `data/dataset=<名稱>` 選用；`village_v2.yaml` 是 `village_v2` 訓練與驗證用的資料（`synthetic/20261201_village_20k` 的 20,000 張畫面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 張與 `val.txt` 50 張），`village_v3.yaml` 改用三批 `pseudo-v2b` 偵查標註集（1,801 張訓練與 200 張驗證畫面，軍隊批附帶卡片列單位標註），`village_v4.yaml` 改採 `v3` 重標的同批切分（`pseudo-v3`），`village_v5.yaml` 改採 `v4c` 重標的 `pseudo-v4`（171,129 個標註框），`village_v5_lite.yaml` 使用 `v5` 重標的 `pseudo-v5`（173,464 個標註框），`village_v6.yaml` 結合 `synthetic/20261203_village_v6_20k`（氣泡、夜世界雜物、去背精靈）與 `pseudo-v5`，`village_v6_lite.yaml` 則在 `synthetic/20261203_village_v6_20k` 上配對 `pseudo-v6`（174,281 個正樣本框與 2,282 個忽略框）。只要任何列出的檔案、任何合成集，或任何背景、HUD 來源、編輯器地板位於 `eval/` 底下，載入就會被拒絕。
 
 ### 資料從哪來
 
@@ -190,6 +195,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `raw/art/icons/`                                      | `ai_coc dataset icons --dir data/coc/raw/art/icons`                                   | Windows，執行中並已安裝遊戲的 MuMu Player 12 或 LDPlayer 14（從模擬器讀遊戲本身的檔案）；不碰任何畫面、不花任何東西             |
 | `raw/art/buildings/`                                  | `ai_coc dataset buildings --dir data/coc/raw/art/buildings`                           | 同上；幾分鐘                                                                                                                    |
+| `raw/art/bubbles/`                                    | `ai_coc dataset bubbles --dir data/coc/raw/art/bubbles`                               | 同上；切出頂端資源/狀態氣泡與遮擋覆蓋層                                                                                         |
 | `raw/screens/<YYYYMMDD>_<來源>_<內容>/`               | `ai_coc dataset scout --dir data/coc/raw/screens/<YYYYMMDD>_scout_<內容> --count 100` | 同上，遊戲為 1600x900，而且會操作遊戲：一個接一個搜尋對手，每次搜尋都花金幣（`--keep-gold` 設定停止的下限）；每一批用新的資料夾 |
 | `raw/backgrounds/`                                    | 空村莊的截圖，手動保存                                                                | 無法重新產生                                                                                                                    |
 | `eval/battle_cards/`、`eval/menus/`、`eval/villages/` | 由人工或 agent 標註                                                                   | 無法重新產生                                                                                                                    |
@@ -260,34 +266,32 @@ uv run --no-sync export experiment=unit_icons ckpt_path=/path/to/checkpoint.ckpt
 
 ## 村莊偵測器
 
-同一個網路也找出主村莊的建築，並附上等級：buildings manifest 裡每一種外觀一個類別（所有 `kind: building`、`world: day` 的 `class_id`，遊戲版本 19.32.4 共 487 個），涵蓋其 `levels` 內的等級，排在 144 個單位類別之後。城牆、陷阱、障礙物、裝飾與建築大師基地的建築不是類別。
+同一個網路也找出主村莊的建築，並附上等級（所有 `kind: building`、`world: day` 的 `class_id`，19.32.4 版共 487 個，接在 144 個單位類別之後），並在 `village_v6` 新增 28 個頂端氣泡類別（共 659 類）。城牆、陷阱、障礙物、裝飾與建築大師基地的建築不是類別；建築大師基地戰鬥畫面在 `village_v6` 下會改畫不計分的夜世界建築、城牆與地表紋理（`world: night`、`label: -2`）以抑制背景誤報。
 
 沒有任何來源提供真實畫面上建築的位置，所以只用合成畫面訓練，由[村莊地圖幾何](#%E6%9D%91%E8%8E%8A%E5%9C%B0%E5%9C%96%E5%B9%BE%E4%BD%95)用 `raw/art/buildings/` 的圖畫出：
 
-- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `raw/backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。每個基地有一個等級，各種建築的數量大約和真實基地一樣（一座大本營、最多六座金礦、很少出現隱形電磁塔，因為偵查時看不到），每棟都取該種建築裡最接近這個等級的類別，有些基地則不分等級；城牆也跟著這個等級。四個基地裡有三個照玩家的蓋法擠在一起：一個大小剛好以真實基地的密度裝下所有建築的方格，四周與中間有城牆，建築放在裡面，墓碑散在建築之間，擠不進去的放到城牆外。其餘的建築散在 44 格見方內或往中間擠，配上成段與成圈的城牆。樣式隨機（砲塔方向、填充程度、另一種模式），有的建築底下墊一塊較暗的佔地色塊，障礙物多半落在外圍一圈，裝飾到處都有，一律不框。沒有陷阱：對手的陷阱是看不見的。建築周圍一格內戰鬥時不能下兵的地面會變暗，常常是一格一格的棋盤紋，外面圍一條細紅線；部落城堡上方多半有部落徽章（帶等級）和大字描邊的部落名稱。
-- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `raw/screens/` 的真實主村莊畫面中最多 48 張切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面站在沒有建築的村莊上，所以沒有任何未框的建築會進到網路；不再有真實畫面借出戰場，`raw/screens/` 底下的畫面空出來可以拿來測試。
+- **村莊。** manifest 的 `ground` 圖片（偶爾也用 `raw/backgrounds/` 裡佈局編輯畫面的地面），調整色調來代表其他場景，每格隨機 24 到 30 px，地圖中心落在畫面中心附近的任意位置。每個基地有一個等級，各種建築的數量大約和真實基地一樣（一座大本營、最多六座金礦、很少出現隱形電磁塔，因為偵查時看不到），每棟都取該種建築裡最接近這個等級的類別，有些基地則不分等級；城牆也跟著這個等級。四個基地裡有三個照玩家的蓋法擠在一起：一個大小剛好以真實基地的密度裝下所有建築的方格，四周與中間有城牆，建築放在裡面，墓碑散在建築之間，擠不進去的放到城牆外。其餘的建築散在 44 格見方內或往中間擠，配上成段與成圈的城牆。樣式隨機（砲塔方向、填充程度、另一種模式），合圖前會移除加法發光黑框底色，有的建築底下墊一塊較暗的佔地色塊，障礙物多半落在外圍一圈，裝飾到處都有，一律不框。沒有陷阱：對手的陷阱是看不見的。建築周圍一格內戰鬥時不能下兵的地面會變暗，常常是一格一格的棋盤紋，外面圍一條細紅線；部落城堡上方多半有部落徽章（帶等級）和大字描邊的部落名稱。
+- **畫面。** 主村莊戰鬥畫面把每張真實戰鬥與偵查畫面共有的 HUD 蓋在村莊上，這個 HUD 是從 `raw/screens/` 的真實主村莊畫面中最多 48 張切出來的（各畫面之間不變的部分；建築測試畫面不用），寫上隨機名稱與戰利品，並像單位偵測器一樣加上卡片列。被 HUD 或卡片列遮住的建築，依露出的部分框起來，大半被遮住的建築是不計入成績的框。選單與建築大師基地畫面在 `village_v6` 下改鋪不計分的夜世界建築與地面雜物；不再有真實畫面借出戰場，`raw/screens/` 底下的畫面空出來可以拿來測試。
 
 測試仍用單位測試畫面，每張畫面只對單位圖片計分；也用 `eval/villages/`，只對建築計分：報告多一個 `building_types`，計數相同，但每個類別換成其建築，所以等級找錯的建築在這裡算對，在主要計數裡算錯。`styles` 給每種佔地大小各自的計數。
 
 ```bash
-uv run --no-sync train experiment=village_v5
-uv run --no-sync evaluate experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict experiment=village_v5 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v6
+uv run --no-sync evaluate experiment=village_v6 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v6 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v6 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-每一代的完整設定集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任務基底檔（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成畫面訓練；`village_v2` 至 `village_v5_lite` 改從合成集與偽標註真實畫面讀檔訓練（設定位於 `configs/data/dataset/village_v*.yaml`，每個 batch 混入真實畫面，`village_v5` 與 `village_v5_lite` 為 `real_share=0.45`，其餘為 `0.3`，由 2 個 loader worker 做最多 `real_zoom` 1.25 倍縮放，再於 GPU 上以 `data.gpu_augment=true` 執行批次畫面劣化與色彩抖動），不讀取 `eval/`，只依驗證清單上建築的 `val/right` 挑選 checkpoint。目前旗艦 `village_v5` 在 `village_v4` 的 `mobilenetv4_conv_medium.e500_r256_in1k` 搭配 `CoC-RepNet` 架構上，加入 Quality Focal 對齊（`quality_focal=true`）、Complete IoU 回歸（`ciou_loss=true`）與 `0.999` EMA 權重（`ema_decay=0.999`），從乾淨 ImageNet 權重重頭訓練（`model.init_weights=null`）於 `pseudo-v4`（`data/dataset=village_v5`）；同代並提供低延遲極速規格 `village_v5_lite`（`mobilenetv4_conv_small.e2400_r224_in1k` 於 `pseudo-v5`）。較早的 `village_v1`–`village_v3` 皆在各自的 `experiment=village_v*` 內紀錄耦合 FPN 頭（`model.net.decoupled=false`）。
+每一代的完整設定集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任務基底檔（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成畫面訓練；`village_v2` 至 `village_v6_lite` 改從合成集與偽標註真實畫面讀檔訓練（設定位於 `configs/data/dataset/village_v*.yaml`，每個 batch 混入真實畫面，`village_v5` 至 `village_v6_lite` 為 `real_share=0.45`，其餘為 `0.3`，由 2 個 loader worker 做最多 `real_zoom` 1.25 倍縮放，再於 GPU 上以 `data.gpu_augment=true` 執行批次畫面劣化與色彩抖動），不讀取 `eval/`，只依驗證清單上建築的 `val/right` 挑選 checkpoint。目前旗艦 `village_v6` 將 `CoC-RepNet` 擴寬為 `width=160` 並擴充至 659 類（訓練 16 個 epoch 於 `synthetic/20261203_village_v6_20k` + `pseudo-v5`），而 `village_v6_lite` 採用 `mobilenetv4_conv_small.e2400_r224_in1k` 配對 `pseudo-v6` 並支援選用的教師軟蒸餾（`model.teacher_ckpt`、`model.distill_weight`、`model.distill_temp`）。
 
 ```bash
-uv run --no-sync train experiment=village_v1                                                # 純合成初代
-uv run --no-sync train experiment=village_v2 model.init_weights=/path/to/v1/checkpoint.ckpt # 合成 + pseudo-v1
-uv run --no-sync train experiment=village_v3 model.init_weights=/path/to/v2/checkpoint.ckpt # 合成 + pseudo-v2b
-uv run --no-sync train experiment=village_v4                                                # 資料集 village_v4，全新骨幹重頭訓練
-uv run --no-sync train experiment=village_v5                                                # 資料集 village_v5，Quality Focal + CIoU + EMA
-uv run --no-sync train experiment=village_v5_lite                                           # 資料集 village_v5_lite，高幀率 Lite 規格
+uv run --no-sync train experiment=village_v5                                                # 631 類 Quality Focal + CIoU + EMA
+uv run --no-sync train experiment=village_v5_lite                                           # 631 類高幀率 Lite 規格
+uv run --no-sync train experiment=village_v6                                                # 659 類旗艦（氣泡 + 夜世界雜物，width=160）
+uv run --no-sync train experiment=village_v6_lite                                           # 659 類高幀率 Lite 規格於 pseudo-v6
 ```
 
-輸入與解碼都和單位偵測器相同，只是每張輸出 300 列而不是 100 列（一座滿的基地有遠超過 100 棟建築），每列 631 個 logit。標籤對照先列單位再列建築：建築的項目有 `kind: building`、其 `class_id`、`levels` 與 `footprint`。每個建築類別都是 `day` 類別，所以在建築大師基地畫面上沒有任何一個能勝出。
+輸入與解碼都和單位偵測器相同，只是每張輸出 300 列而不是 100 列（一座滿的基地有遠超過 100 棟建築），`village_v6` / `village_v6_lite` 每列輸出 659 個 logit（`village_v1`–`village_v5_lite` 為 631 個）。標籤對照依序列出單位、建築（`kind: building`、`class_id`、`levels`、`footprint`）與頂端氣泡（`kind: bubble`、`class_id`、`full`）。每個建築類別都是 `day` 類別，所以在建築大師基地畫面上沒有任何一個能勝出。
 
 ### 從資料到驗證過的模型
 

@@ -487,6 +487,41 @@ def test_village_v5_lite_binds_pseudo_v5_and_task_defaults(tmp_path: Path) -> No
         assert composed.model.quality_focal is True
 
 
+def test_village_v6_and_v6_lite_bind_bubbles_and_task_defaults(tmp_path: Path) -> None:
+    """`experiment=village_v6` and `village_v6_lite` bind 659 classes, `bubbles_dir`, and dataset splits across tasks."""
+    v6 = _compose(["experiment=village_v6"], tmp_path, tmp_path / "run_v6")
+    assert [Path(d) for d in v6.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261203_village_v6_20k"
+    ]
+    assert Path(v6.data.bubbles_dir) == tmp_path / "raw" / "art" / "bubbles" / "19.32.4"
+    assert v6.model.num_classes == 659
+    assert v6.model.net.width == 160
+    assert v6.model.anneal_epochs == 0
+
+    lite = _compose(["experiment=village_v6_lite"], tmp_path, tmp_path / "run_v6_lite")
+    assert [Path(d) for d in lite.data.synthetic_dirs] == [
+        tmp_path / "synthetic" / "20261203_village_v6_20k"
+    ]
+    assert len(lite.data.train_lists) == 3
+    assert all("pseudo-v6" in str(p) for p in lite.data.train_lists)
+    assert lite.model.num_classes == 659
+    assert lite.model.teacher_ckpt is None
+    assert lite.model.distill_weight == pytest.approx(0.0)
+    assert lite.model.net.backbone == "mobilenetv4_conv_small.e2400_r224_in1k"
+
+    for cfg_name in ("eval.yaml", "export.yaml", "predict.yaml", "pseudo_label.yaml"):
+        for exp_name in ("village_v6", "village_v6_lite"):
+            GlobalHydra.instance().clear()
+            with initialize(config_path="../configs"):
+                composed = compose(
+                    config_name=cfg_name, overrides=[f"experiment={exp_name}", "ckpt_path=x.ckpt"]
+                )
+            assert composed.model.num_classes == 659
+            assert str(composed.data.bubbles_dir).endswith("raw/art/bubbles/19.32.4") or str(
+                composed.data.bubbles_dir
+            ).endswith(r"raw\art\bubbles\19.32.4")
+
+
 def _configure_village_test_cfg(cfg: DictConfig, coc_village_dir: Path, out_dir: Path) -> None:
     """Populate paths and lightweight test overrides for composed village eval/export configs."""
     with open_dict(cfg):
@@ -792,3 +827,89 @@ def test_compact_screen_files_and_val_dataloader_workers(
     dm.setup("validate")
     assert dm.train_dataloader().num_workers == 2
     assert dm.val_dataloader().num_workers == 0
+
+
+def test_screen_files_set_augment_and_bubble_pseudolabels(tmp_path: Path) -> None:
+    """`set_augment(False)` disables jitter/degrade via shared memory, and `label_screens` keeps confident bubbles."""
+    classes = [
+        {"index": 0, "key": "day/Archer", "en": "Archer", "world": "day"},
+        {
+            "index": 1,
+            "key": "day/Cannon_3",
+            "name": "Cannon",
+            "en": "Cannon",
+            "world": "day",
+            "kind": "building",
+            "levels": [3, 3],
+            "footprint": [3, 3],
+        },
+        {
+            "index": 2,
+            "key": "day/bubble/day_gold",
+            "name": "Gold",
+            "en": "Gold",
+            "world": "day",
+            "kind": "bubble",
+            "class_id": "bubble_day_gold",
+            "full": False,
+        },
+    ]
+    folder = _write_labels(
+        tmp_path,
+        "bub",
+        (64, 36),
+        [{"file": "0.png", "screen": "village", "world": "day", "boxes": []}],
+    )
+    ds = ScreenFiles(folder / "labels.json", tmp_path, classes, (36, 64), augment=True)
+    assert bool(ds._augment_enabled.item()) is True
+    img = torch.full((3, 36, 64), 0.5)
+    ds[0]
+    ds.set_augment(False)
+    assert bool(ds._augment_enabled.item()) is False
+    tensor_clean = ds[0][0]
+    assert torch.equal(tensor_clean, ds[0][0])
+    assert img.shape == tensor_clean.shape
+
+    class _BubbleModel:
+        labels: ClassVar[dict[str, Any]] = {"classes": classes}
+
+        def parameters(self):  # noqa: ANN202
+            return iter([torch.zeros(1)])
+
+        def __call__(self, images: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            centres = torch.tensor([[0.9, 0.9]]).expand(len(images), -1)
+            return torch.zeros(len(images), 2, 4), centres, torch.zeros(len(images), 2, 3)
+
+        def _frames_of(
+            self, decoded: tuple[torch.Tensor, ...], batch: tuple[Any, ...]
+        ) -> list[Frame]:
+            return [
+                Frame(
+                    id=m["id"],
+                    size=m["size"],
+                    gt_boxes=torch.zeros(0, 4),
+                    gt_labels=torch.zeros(0, dtype=torch.long),
+                    boxes=torch.tensor([
+                        [100.0, 100.0, 156.0, 166.0],
+                        [100.0, 740.0, 156.0, 800.0],
+                    ]),
+                    labels=torch.tensor([2, 2]),
+                    scores=torch.tensor([0.85, 0.85]),
+                )
+                for m in batch[3]
+            ]
+
+    scout = tmp_path / "raw" / "screens" / "bub" / "0.png"
+    (screen,) = label_screens(
+        _BubbleModel(),  # ty: ignore[invalid-argument-type]
+        [scout],
+        (36, 64),
+        keep_score=0.7,
+        ignore_score=0.3,
+        ignore_regions=[],
+        armies=[["Archer"]],
+    )
+    assert [(b["unit"], b["style"]) for b in screen["boxes"]] == [
+        ("bubble_day_gold", "bubble"),
+        (None, "ignore"),
+    ]

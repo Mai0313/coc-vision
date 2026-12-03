@@ -34,6 +34,8 @@ def test_on_after_batch_transfer_runs_gpu_augment_in_training_only() -> None:
     class _Trainer:
         training = True
         datamodule = _DM()
+        max_epochs = 12
+        current_epoch = 5
 
     trainer: Any = _Trainer()
     module._trainer = trainer
@@ -42,6 +44,12 @@ def test_on_after_batch_transfer_runs_gpu_augment_in_training_only() -> None:
     batch = (clean.clone(), [], torch.zeros(4, dtype=torch.long), [{}] * 4)
     aug_batch = module.on_after_batch_transfer(batch, 0)
     assert not torch.equal(aug_batch[0], clean)
+
+    module.anneal_epochs = 2
+    trainer.current_epoch = 10
+    anneal_batch = module.on_after_batch_transfer(batch, 0)
+    assert torch.equal(anneal_batch[0], clean)
+    module.anneal_epochs = 0
 
     trainer.training = False
     val_batch = module.on_after_batch_transfer(batch, 0)

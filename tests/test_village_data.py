@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from PIL import Image
@@ -11,7 +12,9 @@ from coc_vision.data.components.village_synth import (
     VillageConfig,
     VillageRenderer,
     build_hud,
+    load_bubbles,
     load_buildings,
+    _clean_additive_black_mattes,
 )
 from coc_vision.data.components.unit_icon_datasets import LabelledScreens, SyntheticScreens
 
@@ -248,3 +251,115 @@ def test_a_background_or_hud_source_inside_eval_is_refused(coc_village_dir: Path
         eval_dir=str(eval_dir),
         backgrounds_dir=str(coc_village_dir / "raw" / "screens" / "20261130_scout_farming"),
     )
+
+
+def test_clean_additive_black_mattes_strips_large_opaque_patches_only() -> None:
+    """Opaque black patches >= 200 px are converted to soft alpha while normal pixels remain."""
+    rgba = np.zeros((60, 60, 4), dtype=np.uint8)
+    # Normal dark structure (< 200 px) stays opaque.
+    rgba[5:15, 5:15] = [1, 1, 1, 255]
+    # Bright painted sprite stays opaque.
+    rgba[5:25, 30:55] = [180, 120, 40, 255]
+    # Large 20x20 opaque black additive-glow backing patch (400 px).
+    rgba[30:50, 10:30] = [0, 0, 0, 255]
+    cleaned = _clean_additive_black_mattes(rgba)
+    assert cleaned[10, 10, 3] == 255
+    assert cleaned[15, 40, 3] == 255
+    assert cleaned[40, 20, 3] == 0
+
+
+def test_bubbles_and_night_buildings_render_with_clean_boxes(
+    coc_village_dir: Path, tmp_path: Path
+) -> None:
+    """Detectable bubbles add classes, overlays stay unboxed, and night buildings render unboxed."""
+    bubbles_dir = tmp_path / "bubbles"
+    (bubbles_dir / "day" / "collector").mkdir(parents=True)
+    (bubbles_dir / "shared" / "notice").mkdir(parents=True)
+    (bubbles_dir / "shared" / "event").mkdir(parents=True)
+    for rel, colour in (
+        ("day/collector/gold.png", (240, 200, 40, 255)),
+        ("shared/notice/upgrade_available.png", (60, 220, 80, 255)),
+        ("shared/event/calendar.png", (200, 60, 200, 255)),
+    ):
+        Image.new("RGBA", (56, 66), colour).save(bubbles_dir / rel)
+    (bubbles_dir / "manifest.json").write_text(
+        json.dumps({
+            "bubbles": [
+                {
+                    "file": "day/collector/gold.png",
+                    "world": "day",
+                    "kind": "collector",
+                    "class_id": "day_gold",
+                    "name": "Gold",
+                    "en": "Gold",
+                    "zh": "金幣",
+                    "full": False,
+                    "anchor": [28, 41],
+                    "size": [56, 66],
+                },
+                {
+                    "file": "shared/notice/upgrade_available.png",
+                    "world": "shared",
+                    "kind": "notice",
+                    "class_id": "upgrade_available",
+                    "name": "UpgradeAvailable",
+                    "en": None,
+                    "zh": None,
+                    "full": False,
+                    "anchor": [28, 41],
+                    "size": [56, 66],
+                },
+                {
+                    "file": "shared/event/calendar.png",
+                    "world": "shared",
+                    "kind": "event",
+                    "class_id": "event_calendar",
+                    "name": "EventCalendar",
+                    "en": None,
+                    "zh": None,
+                    "full": False,
+                    "anchor": [26, 41],
+                    "size": [52, 60],
+                },
+            ]
+        }),
+        encoding="utf-8",
+    )
+    icons_dir = coc_village_dir / "raw" / "art" / "icons" / "19.32.4"
+    buildings_dir = _buildings_dir(coc_village_dir)
+    dm = UnitIconDataModule(
+        icons_dir=str(icons_dir), buildings_dir=str(buildings_dir), bubbles_dir=str(bubbles_dir)
+    )
+    units = load_units(icons_dir)
+    buildings = load_buildings(buildings_dir, first_index=len(units))
+    bubbles = load_bubbles(bubbles_dir, first_index=len(units) + len(buildings))
+    # 1 day collector + 2 shared notice (`day` + `night`); event is overlay only.
+    assert len(bubbles) == 3
+    assert [b.key for b in bubbles] == [
+        "day/bubble/day_gold",
+        "day/bubble/upgrade_available",
+        "night/bubble/upgrade_available",
+    ]
+    assert dm.num_classes == len(units) + len(buildings) + len(bubbles)
+
+    renderer = VillageRenderer(buildings_dir, buildings, bubbles=bubbles, bubbles_dir=bubbles_dir)
+    assert renderer.has_night is True
+    # Day rendering includes both buildings and detectable bubbles.
+    day_labels: list[int] = []
+    for seed in range(8):
+        _, _, lbl = renderer.render(np.random.default_rng(seed), world="day")
+        day_labels.extend(lbl.tolist())
+    assert any(idx >= len(units) + len(buildings) for idx in day_labels)
+    # Night rendering renders night buildings as clutter (never boxed as building classes) and boxes night bubbles if present.
+    _, _, night_lbl = renderer.render(np.random.default_rng(0), world="night")
+    assert all(idx < 0 or idx >= len(units) + len(buildings) for idx in night_lbl.tolist())
+    # Covered pasted bubbles emit -1 ignore boxes rather than leaving visible pixels unlabelled.
+    covered_boxes, covered_lbl = renderer._place_bubbles(
+        Image.new("RGB", (1600, 900)),
+        [("Gold Mine", (300.0 + i * 80.0, 300.0, 380.0 + i * 80.0, 380.0)) for i in range(6)],
+        np.ones((900, 1600), dtype=bool),
+        np.random.default_rng(0),
+        "day",
+    )
+    assert len(covered_boxes) > 0
+    assert all(lbl == -1 for lbl in covered_lbl)
