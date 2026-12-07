@@ -308,7 +308,9 @@ def _clean_additive_black_mattes(rgba: np.ndarray) -> np.ndarray:
     return out
 
 
-def build_hud(frames: Sequence[str | Path], spread: float = 8.0, band_top: int = 727) -> np.ndarray:
+def build_hud(
+    frames: Sequence[str | Path], spread: float = 8.0, band_top: int = 727
+) -> np.ndarray:
     """Cut the HUD every frame shares out of real battle or scout screens of different villages.
 
     A pixel belongs to the HUD when it stays the same across the frames (three in four within `spread` of the median); the village under it changes from frame to frame. The card row's band (from `band_top` down) is left out, since the screens draw their own.
@@ -400,7 +402,10 @@ def _composite(canvas: Image.Image, image: Image.Image, x: int, y: int) -> bool:
     if x >= canvas.width or y >= canvas.height or x + image.width <= 0 or y + image.height <= 0:
         return False
     sx, sy = max(0, -x), max(0, -y)
-    w, h = min(image.width - sx, canvas.width - max(0, x)), min(image.height - sy, canvas.height - max(0, y))
+    w, h = (
+        min(image.width - sx, canvas.width - max(0, x)),
+        min(image.height - sy, canvas.height - max(0, y)),
+    )
     canvas.alpha_composite(image, (max(0, x), max(0, y)), (sx, sy, sx + w, sy + h))
     return True
 
@@ -410,8 +415,31 @@ def _corner(i: float, j: float, t: float) -> tuple[float, float]:
     return ((i + j - MAP_TILES) * t / 2, (j - i) * _SLOPE * t)
 
 
+VillageItem = _Item
+
+
+def composite_rgba(canvas: Image.Image, image: Image.Image, x: int, y: int) -> bool:
+    """Alpha-composite ``image`` onto ``canvas`` at ``(x, y)``."""
+    return _composite(canvas, image, x, y)
+
+
+def tile_corner(i: float, j: float, t: float) -> tuple[float, float]:
+    """Return tile corner ``(i, j)`` relative to the map centre at ``t`` px per tile."""
+    return _corner(i, j, t)
+
+
 def _chance(rng: np.random.Generator, p: float) -> bool:
     return bool(rng.random() < p)
+
+
+def chance(rng: np.random.Generator, p: float) -> bool:
+    """Return ``True`` with probability ``p``."""
+    return _chance(rng, p)
+
+
+def _default_font(_rng: np.random.Generator, size: int) -> Font:
+    """Return Pillow's default font at ``size`` pixels."""
+    return ImageFont.load_default(size)
 
 
 class VillageRenderer:
@@ -440,7 +468,7 @@ class VillageRenderer:
         bubbles_dir: str | Path | None = None,
     ) -> None:
         self.root = Path(buildings_dir)
-        self.font = font or (lambda _rng, size: ImageFont.load_default(size))
+        self.font = font or _default_font
         manifest = json.loads((self.root / "manifest.json").read_text(encoding="utf-8"))
         self.scale = REF_TILE / float(manifest["tile_units"])
         self.classes = list(classes)
@@ -585,7 +613,10 @@ class VillageRenderer:
                 layers.setdefault(p["name"], []).insert(0, (image, centre))
             else:
                 ax, ay = p["anchor"]
-                layers.setdefault(p["name"], []).append((image, (ax * self.scale, ay * self.scale)))
+                layers.setdefault(p["name"], []).append((
+                    image,
+                    (ax * self.scale, ay * self.scale),
+                ))
         return list(layers.values())
 
     # Layout.
@@ -597,7 +628,9 @@ class VillageRenderer:
         span = BUILD_HI - BUILD_LO - n
         for _ in range(tries):
             if compact:
-                i0, j0 = (int(np.clip(rng.normal(span / 2, span / 4.5), 0, span)) for _ in range(2))
+                i0, j0 = (
+                    int(np.clip(rng.normal(span / 2, span / 4.5), 0, span)) for _ in range(2)
+                )
             else:
                 i0, j0 = (int(rng.integers(0, span + 1)) for _ in range(2))
             i0 += BUILD_LO
@@ -620,7 +653,9 @@ class VillageRenderer:
         looks = [n for n in names if n in _TOWN_HALL_LOOKS]
         if looks:
             # A base has one Town Hall, in one look.
-            names = [n for n in names if n != "Town Hall" and n not in _TOWN_HALL_LOOKS] + looks[:1]
+            names = [n for n in names if n != "Town Hall" and n not in _TOWN_HALL_LOOKS] + looks[
+                :1
+            ]
         picked = [
             self._level(names[int(k)], q, rng, mixed, types) for k in rng.permutation(len(names))
         ]
@@ -639,7 +674,9 @@ class VillageRenderer:
             is_building=True,
         )
 
-    def _buildings(self, free: np.ndarray, rng: np.random.Generator, roster: list[Building]) -> list[_Item]:
+    def _buildings(
+        self, free: np.ndarray, rng: np.random.Generator, roster: list[Building]
+    ) -> list[_Item]:
         """Scatter a base's buildings over the buildable square, or around its middle for a compact base."""
         compact = _chance(rng, self.config.p_compact)
         items = []
@@ -691,7 +728,10 @@ class VillageRenderer:
                 at = int(rng.integers(3, max(4, s - 3)))
                 lo = int(rng.integers(0, s // 2))
                 hi = int(rng.integers(min(lo + 3, s - 1), s))
-                cells |= {(ai + at, aj + b) if axis == 0 else (ai + b, aj + at) for b in range(lo, hi + 1)}
+                cells |= {
+                    (ai + at, aj + b) if axis == 0 else (ai + b, aj + at)
+                    for b in range(lo, hi + 1)
+                }
         for c in cells:
             free[c] = False
         items = []
@@ -741,7 +781,12 @@ class VillageRenderer:
             free[i, j] = False
             # `link1` reaches the front-right neighbour (j + 1), `link2` the front-left one (i - 1).
             right, left = (i, j + 1) in cells, (i - 1, j) in cells
-            variant = {(False, False): "post", (True, False): "link1", (False, True): "link2", (True, True): "link3"}[(right, left)]
+            variant = {
+                (False, False): "post",
+                (True, False): "link1",
+                (False, True): "link2",
+                (True, True): "link3",
+            }[(right, left)]
             pic = pieces.get(variant) or pieces.get("post")
             if pic is not None:
                 items.append(_Item(self._picture(pic), i, j, 1))
@@ -759,7 +804,11 @@ class VillageRenderer:
                 run += [(i, j + b) for b in range(w)] + [(i + h, j + b) for b in range(w)]
             else:
                 length = int(rng.integers(3, 26))
-                run = [(i + a, j) for a in range(length)] if _chance(rng, 0.5) else [(i, j + a) for a in range(length)]
+                run = (
+                    [(i + a, j) for a in range(length)]
+                    if _chance(rng, 0.5)
+                    else [(i, j + a) for a in range(length)]
+                )
             for c in run:
                 if BUILD_LO <= c[0] < BUILD_HI and BUILD_LO <= c[1] < BUILD_HI and free[c]:
                     cells.add(c)
@@ -783,7 +832,9 @@ class VillageRenderer:
             outside = obstacle and _chance(rng, cfg.p_obstacle_outside)
             for _ in range(20):
                 i0, j0 = (int(rng.integers(0, MAP_TILES - n + 1)) for _ in range(2))
-                inner = BUILD_LO <= i0 and i0 + n <= BUILD_HI and BUILD_LO <= j0 and j0 + n <= BUILD_HI
+                inner = (
+                    i0 >= BUILD_LO and i0 + n <= BUILD_HI and j0 >= BUILD_LO and j0 + n <= BUILD_HI
+                )
                 if outside == inner or not free[i0 : i0 + n, j0 : j0 + n].all():
                     continue
                 free[i0 : i0 + n, j0 : j0 + n] = False
@@ -792,7 +843,9 @@ class VillageRenderer:
         return items
 
     @staticmethod
-    def _sample(pics: list[dict[str, Any]], count: tuple[int, int], rng: np.random.Generator) -> list[dict[str, Any]]:
+    def _sample(
+        pics: list[dict[str, Any]], count: tuple[int, int], rng: np.random.Generator
+    ) -> list[dict[str, Any]]:
         if not pics:
             return []
         return [pics[int(k)] for k in rng.integers(0, len(pics), int(rng.integers(*count)))]
@@ -800,18 +853,14 @@ class VillageRenderer:
     # Drawing.
 
     def _ground(
-        self,
-        rng: np.random.Generator,
-        t: float,
-        centre: tuple[float, float],
-        world: str = "day",
+        self, rng: np.random.Generator, t: float, centre: tuple[float, float], world: str = "day"
     ) -> Image.Image:
         """Return the ground under the screen at `t` px per tile with the map's centre at `centre`."""
         cfg = self.config
         f = t / REF_TILE
         w, h = round(SCREEN_W / f), round(SCREEN_H / f)
         ox, oy = centre[0] / f, centre[1] / f  # the map's centre on the reference canvas
-        canvas = Image.new("RGBA", (w, h), tuple(int(c) for c in rng.integers(20, 90, 3)) + (255,))
+        canvas = Image.new("RGBA", (w, h), (*tuple(int(c) for c in rng.integers(20, 90, 3)), 255))
         grounds = self.night_grounds if world == "night" else self.grounds
         for image, (ax, ay) in grounds[int(rng.integers(len(grounds)))]:
             _composite(canvas, image, round(ox - ax), round(oy - ay))
@@ -872,7 +921,9 @@ class VillageRenderer:
         arr[edge] = arr[edge] * (1 - a) + np.asarray([210.0, 40.0, 30.0]) * a
         return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
 
-    def _badge(self, screen: Image.Image, box: tuple[float, float, float, float], rng: np.random.Generator) -> None:
+    def _badge(
+        self, screen: Image.Image, box: tuple[float, float, float, float], rng: np.random.Generator
+    ) -> None:
         """Draw a clan's badge, a shield with the clan's level on top, and its name in large outlined letters over a Clan Castle."""
         x1, y1, x2, y2 = box
         w = x2 - x1
@@ -881,16 +932,40 @@ class VillageRenderer:
         draw = ImageDraw.Draw(screen)
         colour = lambda lo, hi: tuple(int(c) for c in rng.integers(lo, hi, 3))  # noqa: E731
         shield = [(-1.0, -0.9), (1.0, -0.9), (1.0, 0.2), (0.0, 1.0), (-1.0, 0.2)]
-        draw.polygon([(cx + a * r, cy + b * r) for a, b in shield], fill=colour(20, 200), outline=colour(150, 255), width=max(1, round(r / 6)))
+        draw.polygon(
+            [(cx + a * r, cy + b * r) for a, b in shield],
+            fill=colour(20, 200),
+            outline=colour(150, 255),
+            width=max(1, round(r / 6)),
+        )
         inner = r * rng.uniform(0.35, 0.6)
         draw.ellipse((cx - inner, cy - inner, cx + inner, cy + inner), fill=colour(40, 255))
         hx, hy, hr = cx, cy - 0.9 * r, r * 0.42
         draw.regular_polygon((hx, hy, hr), 6, fill=colour(20, 90), outline=(230, 230, 240))
-        draw.text((hx, hy), str(int(rng.integers(1, 40))), font=self.font(rng, max(6, round(hr * 1.1))), fill="white", anchor="mm")
-        name = "".join(_LETTERS[int(k)] for k in rng.integers(0, len(_LETTERS), int(rng.integers(3, 15)))).strip() or "Clan"
+        draw.text(
+            (hx, hy),
+            str(int(rng.integers(1, 40))),
+            font=self.font(rng, max(6, round(hr * 1.1))),
+            fill="white",
+            anchor="mm",
+        )
+        name = (
+            "".join(
+                _LETTERS[int(k)] for k in rng.integers(0, len(_LETTERS), int(rng.integers(3, 15)))
+            ).strip()
+            or "Clan"
+        )
         fill = (255, 255, 255) if _chance(rng, 0.7) else (255, 240, 150)
         size = max(7, round(w * rng.uniform(0.26, 0.4)))
-        draw.text((cx, cy + 1.25 * r), name, font=self.font(rng, size), fill=fill, anchor="mm", stroke_width=max(1, size // 8), stroke_fill=(30, 25, 30))
+        draw.text(
+            (cx, cy + 1.25 * r),
+            name,
+            font=self.font(rng, size),
+            fill=fill,
+            anchor="mm",
+            stroke_width=max(1, size // 8),
+            stroke_fill=(30, 25, 30),
+        )
 
     def _bubble_img(self, file: str) -> Image.Image | None:
         if self.bubbles_dir is None:
@@ -920,7 +995,8 @@ class VillageRenderer:
         general = [
             b
             for k, b in detectable.items()
-            if k in {"upgrade_available", "generic_claim", "generic_notification", "day_villager_ready"}
+            if k
+            in {"upgrade_available", "generic_claim", "generic_notification", "day_villager_ready"}
         ]
         if overlays and (_chance(rng, 0.45) or not general):
             ov = overlays[int(rng.integers(len(overlays)))]
@@ -962,7 +1038,11 @@ class VillageRenderer:
         for _ in range(2):
             if edge_pool and _chance(rng, 0.45):
                 edge_bub = edge_pool[int(rng.integers(len(edge_pool)))]
-                bx = float(rng.uniform(70, 260)) if _chance(rng, 0.5) else float(rng.uniform(1340, 1530))
+                bx = (
+                    float(rng.uniform(70, 260))
+                    if _chance(rng, 0.5)
+                    else float(rng.uniform(1340, 1530))
+                )
                 by = float(rng.uniform(220, 580))
                 jobs.append((edge_bub.file, edge_bub.index, (bx - 20, by, bx + 20, by + 40)))
 
@@ -985,7 +1065,11 @@ class VillageRenderer:
             if cw < 6 or ch < 6:
                 continue
             cand = (float(dx), float(dy), float(dx + cw), float(dy + ch))
-            if any(abs((cand[0] + cand[2]) - (u[0] + u[2])) < 52 and abs((cand[1] + cand[3]) - (u[1] + u[3])) < 52 for u in used):
+            if any(
+                abs((cand[0] + cand[2]) - (u[0] + u[2])) < 52
+                and abs((cand[1] + cand[3]) - (u[1] + u[3])) < 52
+                for u in used
+            ):
                 continue
             crop = resized.crop((sx, sy, sx + cw, sy + ch))
             alpha_crop = np.asarray(crop)[..., 3] > 128
@@ -997,7 +1081,9 @@ class VillageRenderer:
             used.append(cand)
             if label < 0:
                 continue
-            shown_mask = alpha_crop if cover is None else (alpha_crop & ~cover[dy : dy + ch, dx : dx + cw])
+            shown_mask = (
+                alpha_crop if cover is None else (alpha_crop & ~cover[dy : dy + ch, dx : dx + cw])
+            )
             seen = float(shown_mask.sum()) / whole
             ys, xs = np.nonzero(shown_mask if seen >= self.config.min_partial else alpha_crop)
             if not len(xs):
@@ -1024,7 +1110,9 @@ class VillageRenderer:
         labels: list[int] = []
         if not boxed:
             return boxes, labels
-        on_screen = np.asarray(Image.fromarray(ids).resize((SCREEN_W, SCREEN_H), Image.Resampling.NEAREST))
+        on_screen = np.asarray(
+            Image.fromarray(ids).resize((SCREEN_W, SCREEN_H), Image.Resampling.NEAREST)
+        )
         shown = on_screen if cover is None else np.where(cover, 0, on_screen)
         counts = np.bincount(shown.ravel(), minlength=len(items) + 1)
         uncovered = np.bincount(on_screen.ravel(), minlength=len(items) + 1)
@@ -1081,7 +1169,11 @@ class VillageRenderer:
         free = np.ones((MAP_TILES, MAP_TILES), bool)
         # The base's level, which every building and wall follows.
         q = float(rng.random())
-        roster = self._roster(rng, q, _chance(rng, cfg.p_mixed_levels), world=world) if buildings else []
+        roster = (
+            self._roster(rng, q, _chance(rng, cfg.p_mixed_levels), world=world)
+            if buildings
+            else []
+        )
         if buildings and _chance(rng, cfg.p_packed):
             items, cells = self._packed(free, rng, roster, world=world)
             items += self._walls(free, rng, q, cells, world=world)
@@ -1108,14 +1200,24 @@ class VillageRenderer:
             if it.patch:
                 corners = [
                     _corner(a, b, REF_TILE)
-                    for a, b in ((it.i0, it.j0), (it.i0 + it.n, it.j0), (it.i0 + it.n, it.j0 + it.n), (it.i0, it.j0 + it.n))
+                    for a, b in (
+                        (it.i0, it.j0),
+                        (it.i0 + it.n, it.j0),
+                        (it.i0 + it.n, it.j0 + it.n),
+                        (it.i0, it.j0 + it.n),
+                    )
                 ]
-                shade = tuple(int(c) for c in rng.integers(40, 110, 3)) + (int(rng.integers(30, 110)),)
+                shade = (
+                    *tuple(int(c) for c in rng.integers(40, 110, 3)),
+                    int(rng.integers(30, 110)),
+                )
                 patches.polygon([(ox + cx, oy + cy) for cx, cy in corners], fill=shade)
             if not _composite(layer, pic.image, x, y):
                 continue
             x0, y0 = max(0, x), max(0, y)
-            m = pic.mask[y0 - y : min(h, y + pic.image.height) - y, x0 - x : min(w, x + pic.image.width) - x]
+            m = pic.mask[
+                y0 - y : min(h, y + pic.image.height) - y, x0 - x : min(w, x + pic.image.width) - x
+            ]
             region = ids[y0 : y0 + m.shape[0], x0 : x0 + m.shape[1]]
             region[m] = k if it.label >= 0 else 0
             if it.is_building and pic.box is not None:
@@ -1128,15 +1230,81 @@ class VillageRenderer:
         layer = layer.resize((SCREEN_W, SCREEN_H), Image.Resampling.BILINEAR)
         screen.paste(layer, (0, 0), layer)
         for _, (x1, y1, x2, y2), label in boxed:
-            if world == "day" and self.names.get(label) == _CLAN_BADGE and _chance(rng, cfg.p_badge):
+            if (
+                world == "day"
+                and self.names.get(label) == _CLAN_BADGE
+                and _chance(rng, cfg.p_badge)
+            ):
                 self._badge(screen, (x1 * f, y1 * f, x2 * f, y2 * f), rng)
 
         boxes, labels = self._collect_building_boxes(items, ids, boxed, cover, f)
         b_boxes, b_labels = self._place_bubbles(screen, bubble_targets, cover, rng, world)
         boxes += b_boxes
         labels += b_labels
-        return (
-            screen,
-            np.asarray(boxes, np.float32).reshape(-1, 4),
-            np.asarray(labels, np.int64),
-        )
+        return (screen, np.asarray(boxes, np.float32).reshape(-1, 4), np.asarray(labels, np.int64))
+
+    def pick_roster(
+        self, rng: np.random.Generator, q: float, mixed: bool, world: str = "day"
+    ) -> list[Building]:
+        """Select a roster of buildings for a base at level ``q``."""
+        return self._roster(rng, q, mixed, world)
+
+    def make_item(self, b: Building, spot: tuple[int, int], rng: np.random.Generator) -> _Item:
+        """Instantiate a building ``_Item`` at ``spot``."""
+        return self._item(b, spot, rng)
+
+    def place_buildings(
+        self, free: np.ndarray, rng: np.random.Generator, roster: list[Building]
+    ) -> list[_Item]:
+        """Scatter ``roster`` buildings on free buildable tiles."""
+        return self._buildings(free, rng, roster)
+
+    def place_packed(
+        self,
+        free: np.ndarray,
+        rng: np.random.Generator,
+        roster: list[Building],
+        world: str = "day",
+    ) -> tuple[list[_Item], set[tuple[int, int]]]:
+        """Lay out a packed base with perimeter/interior walls and buildings."""
+        return self._packed(free, rng, roster, world)
+
+    def place_walls(
+        self,
+        free: np.ndarray,
+        rng: np.random.Generator,
+        q: float,
+        cells: set[tuple[int, int]] | None = None,
+        world: str = "day",
+    ) -> list[_Item]:
+        """Place linked wall items on ``cells`` or sampled wall runs."""
+        return self._walls(free, rng, q, cells, world)
+
+    def place_clutter(
+        self, free: np.ndarray, rng: np.random.Generator, world: str = "day"
+    ) -> list[_Item]:
+        """Place obstacles and decorations on free tiles."""
+        return self._clutter(free, rng, world)
+
+    def render_ground(
+        self, rng: np.random.Generator, t: float, centre: tuple[float, float], world: str = "day"
+    ) -> Image.Image:
+        """Render the 1600x900 ground image for ``t`` px/tile at ``centre``."""
+        return self._ground(rng, t, centre, world)
+
+    def draw_badge(
+        self, screen: Image.Image, box: tuple[float, float, float, float], rng: np.random.Generator
+    ) -> None:
+        """Draw a clan badge and name over a Clan Castle box."""
+        self._badge(screen, box, rng)
+
+    def draw_bubbles(
+        self,
+        screen: Image.Image,
+        targets: list[tuple[str, tuple[float, float, float, float]]],
+        cover: np.ndarray | None,
+        rng: np.random.Generator,
+        world: str = "day",
+    ) -> tuple[list[tuple[float, float, float, float]], list[int]]:
+        """Draw overhead collector/marker/overlay bubbles."""
+        return self._place_bubbles(screen, targets, cover, rng, world)

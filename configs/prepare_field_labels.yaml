@@ -1,0 +1,23 @@
+# @package _global_
+
+# Prepare eval/field/ and labels/20261207_field_lattice_v1/ from raw/lattice/*.json
+# uv run --no-sync prepare_field_labels
+
+defaults:
+  - _self_
+  - paths: default
+  - hydra: default
+  - optional local: default
+
+task_name: "prepare_field_labels"
+
+mask_size: [288, 512]
+val_scout_count: 40
+
+eval_json: ${paths.coc_data_dir}/raw/lattice/20261207_eval_existing.json
+eval_out_dir: ${paths.coc_data_dir}/eval/field
+
+train_jsons:
+  - ${paths.coc_data_dir}/raw/lattice/20261205_lattice_all.json
+  - ${paths.coc_data_dir}/raw/lattice/20261207_backfill_1205_1207.json
+train_out_dir: ${paths.coc_data_dir}/labels/20261207_field_lattice_v1

@@ -95,6 +95,9 @@ predict = "coc_vision.predict:main"
 export = "coc_vision.export:main"
 synthesize = "coc_vision.synthesize:main"
 pseudo_label = "coc_vision.pseudo_label:main"
+synthesize_field = "coc_vision.synthesize_field:main"
+prepare_field_labels = "coc_vision.prepare_field_labels:main"
+pseudo_label_field = "coc_vision.pseudo_label_field:main"
 
 [project.optional-dependencies]
 cpu = [

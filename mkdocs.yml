@@ -18,12 +18,15 @@ nav:
           - data:
               - components:
                   - eval_guard: Reference/coc_vision/data/components/eval_guard.md
+                  - field_datasets: Reference/coc_vision/data/components/field_datasets.md
+                  - field_synth: Reference/coc_vision/data/components/field_synth.md
                   - screen_files: Reference/coc_vision/data/components/screen_files.md
                   - screen_synth: Reference/coc_vision/data/components/screen_synth.md
                   - synth: Reference/coc_vision/data/components/synth.md
                   - unit_icon_datasets: Reference/coc_vision/data/components/unit_icon_datasets.md
                   - units: Reference/coc_vision/data/components/units.md
                   - village_synth: Reference/coc_vision/data/components/village_synth.md
+              - field_datamodule: Reference/coc_vision/data/field_datamodule.md
               - mnist_datamodule: Reference/coc_vision/data/mnist_datamodule.md
               - screen_file_datamodule: Reference/coc_vision/data/screen_file_datamodule.md
               - unit_icon_datamodule: Reference/coc_vision/data/unit_icon_datamodule.md
@@ -31,9 +34,12 @@ nav:
               - components:
                   - box_metrics: Reference/coc_vision/models/components/box_metrics.md
                   - detect_net: Reference/coc_vision/models/components/detect_net.md
+                  - field_geometry: Reference/coc_vision/models/components/field_geometry.md
+                  - field_net: Reference/coc_vision/models/components/field_net.md
                   - gpu_augment: Reference/coc_vision/models/components/gpu_augment.md
                   - simple_dense_net: Reference/coc_vision/models/components/simple_dense_net.md
               - detect_module: Reference/coc_vision/models/detect_module.md
+              - field_module: Reference/coc_vision/models/field_module.md
               - mnist_module: Reference/coc_vision/models/mnist_module.md
           - utils:
               - instantiators: Reference/coc_vision/utils/instantiators.md
@@ -45,8 +51,11 @@ nav:
           - eval: Reference/coc_vision/eval.md
           - export: Reference/coc_vision/export.md
           - predict: Reference/coc_vision/predict.md
+          - prepare_field_labels: Reference/coc_vision/prepare_field_labels.md
           - pseudo_label: Reference/coc_vision/pseudo_label.md
+          - pseudo_label_field: Reference/coc_vision/pseudo_label_field.md
           - synthesize: Reference/coc_vision/synthesize.md
+          - synthesize_field: Reference/coc_vision/synthesize_field.md
           - train: Reference/coc_vision/train.md
   - Scripts:
       - gen_docs: Scripts/gen_docs.md

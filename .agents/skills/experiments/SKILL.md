@@ -10,13 +10,13 @@ disable-slash-command: true
 
 ## Config Hygiene
 
-- Keep `configs/model/` restricted to task bases (`mnist.yaml`, `unit_icons.yaml`, `village.yaml`). Do not add model variant files per experiment version.
+- Keep `configs/model/` restricted to task bases (`mnist.yaml`, `unit_icons.yaml`, `village.yaml`, `field.yaml`). Do not add model variant files per experiment version.
 - Put every architecture, backbone, loss, optimizer, schedule, and dataset override for a generation inside `configs/experiment/<task>_<version>.yaml`.
-- Keep at most two product-tier configs per generation starting from `v5`: `configs/experiment/village_v<N>.yaml` (flagship accuracy tier) and `configs/experiment/village_v<N>_lite.yaml` (low-latency high-FPS tier), paired with matching `configs/data/dataset/village_v<N>.yaml` and `village_v<N>_lite.yaml` files.
+- Keep at most two product-tier configs per generation starting from `v5` (and for `field` starting from `v2`): `configs/experiment/<task>_v<N>.yaml` (flagship accuracy tier) and `configs/experiment/<task>_v<N>_lite.yaml` (low-latency high-FPS tier), paired with matching `configs/data/dataset/<task>_v<N>.yaml` and `<task>_v<N>_lite.yaml` (or shared dataset YAML when both tiers train on the same split).
 - Treat `village_v<N>` and `village_v<N>_lite` strictly as product tiers rather than fixed architectures: future generations are free to adopt new backbones, necks, heads, or losses in code, while unused experimental blocks from non-promoted runs are removed from `src/` before merging.
 - Record exploratory non-promoted runs (`v4a`, `v4b`, `v4d`, `v5a`, `v5c`) neutrally in [references/history.md](references/history.md) with their exact observed metrics rather than committing separate YAML files or judging an idea inherently poor from one run.
-- Match dataset version names in `configs/data/dataset/<task>_<version>.yaml` (`village_v2.yaml` .. `village_v6.yaml`, `village_v5_lite.yaml`, `village_v6_lite.yaml`) to the experiment that introduced them. Once a folder under `synthetic/` or `labels/` is named by a dataset config, never mutate that folder in place; create a new dated folder and dataset file instead.
-- All CLI entry points (`train`, `evaluate`, `predict`, `export`, `pseudo_label`) accept `experiment=<name>` directly. `eval.yaml`, `predict.yaml`, `export.yaml`, and `pseudo_label.yaml` apply `- _self_` after `- experiment: null`, keeping each task's `task_name` and `pseudo_label`'s `seed: 0` intact while `export` infers `(1, 3, H, W)` and `["boxes", "scores", "class_logits"]` from the datamodule and `DetectNet`.
+- Match dataset version names in `configs/data/dataset/<task>_<version>.yaml` (`village_v2.yaml` .. `village_v6.yaml`, `village_v5_lite.yaml`, `village_v6_lite.yaml`, `field_v1.yaml`, `field_v2.yaml`) to the experiment that introduced them. Once a folder under `synthetic/` or `labels/` is named by a dataset config, never mutate that folder in place; create a new dated folder and dataset file instead.
+- All CLI entry points (`train`, `evaluate`, `predict`, `export`, `pseudo_label`, `pseudo_label_field`) accept `experiment=<name>` directly. `eval.yaml`, `predict.yaml`, `export.yaml`, `pseudo_label.yaml`, and `pseudo_label_field.yaml` apply `- _self_` after `- experiment: null`, keeping each task's `task_name` intact while `export` infers `(1, 3, H, W)` and output names (`["boxes", "scores", "class_logits"]` for `DetectNet`, `["field_logits"]` for `FieldNet`) from the datamodule and network.
 
 ## Iteration Cycle (`Noisy Student`)
 
