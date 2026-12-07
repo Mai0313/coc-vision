@@ -49,11 +49,13 @@ data/coc/
 │   │   ├── buildings/<game version>/        village-map pictures of every building, wall, trap, obstacle and decoration
 │   │   └── bubbles/<game version>/          overhead collector, upgrade, notice and text bubbles
 │   ├── screens/<YYYYMMDD>_<source>_<content>/   one batch of real screens, unlabelled
+│   ├── lattice/*.json                         optional lattice fits for real screens
 │   └── backgrounds/                         empty-village screens
 ├── synthetic/<YYYYMMDD>_<name>_<count>/     one synthetic screen set, drawn by this repository
 ├── labels/<YYYYMMDD>_<source>_<labeler>/    labels of raw screens, and the train and val lists
 └── eval/                                    the test set, frozen
     ├── battle_cards/                        real battle cards with their labels
+    ├── field/                               labelled real day frames for field segmentation
     ├── menus/                               labelled screens for testing the detector
     └── villages/                            labelled village screens for testing the building classes
 ```
@@ -333,6 +335,38 @@ The whole path runs from this repository and `data/coc/` alone. Every step reads
 
     ```bash
     uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoints/epoch_007.ckpt output_path=/path/to/coc-village.onnx
+    ```
+
+## Field Segmentation
+
+A standalone home-village dense segmentation pipeline (`FieldNet` + `FieldLitModule`) predicts 3 channels at stride 2 (`288 x 512` for `576 x 1024` input): `playable` (50x50 diamond), `no_deploy` (red-line and 1-tile dilated excluded tiles), and `wall` (exact `1x1` wall tile footprint). Ground-truth and pseudo-labelled masks are stored as RGB PNGs with per-channel values `{0, 128, 255}` (`0` negative, `128` ignore, `255` positive), paired with `labels.json` and optional `train.txt` / `val.txt` splits.
+
+- **Prepare real lattice labels & frozen test set** from `raw/lattice/*.json` into `eval/field/` and `labels/20261207_field_lattice_v1/`:
+
+    ```bash
+    uv run --no-sync prepare_field_labels
+    ```
+
+- **Draw synthetic field data** (with randomized compartments, red-line ON/OFF zones, scenery diversity, and bottom HUD masking):
+
+    ```bash
+    uv run --no-sync synthesize_field name=20261207_field_v1_15k count=15000
+    ```
+
+- **Pseudo-label real day screens** using 2x horizontal-flip TTA and geometric clamping (`no_deploy` outside `[2, 48]` / `y >= 727` and `wall` outside `[3, 47]` / `y >= 727` forced to `0`):
+
+    ```bash
+    uv run --no-sync pseudo_label_field experiment=field_v1 ckpt_path=/path/to/checkpoint.ckpt name=20261207_field_pseudo_v2
+    ```
+
+- **Train, evaluate, predict, and export** (`field_v2` flagship `mobilenetv4_conv_medium` and `field_v2_lite` high-FPS `mobilenetv4_conv_small`):
+
+    ```bash
+    uv run --no-sync train experiment=field_v2
+    uv run --no-sync train experiment=field_v2_lite
+    uv run --no-sync evaluate experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync predict experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync export experiment=field_v2 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
     ```
 
 ## Training

@@ -49,11 +49,13 @@ data/coc/
 │   │   ├── buildings/<游戏版本>/            每栋建筑、城墙、陷阱、障碍物与装饰在村庄地图上的图
 │   │   └── bubbles/<游戏版本>/              顶端采集器、升级、通知与对话框气泡图标
 │   ├── screens/<YYYYMMDD>_<来源>_<内容>/    一批真实画面，未标注
+│   ├── lattice/*.json                         真实画面的可选晶格拟合结果
 │   └── backgrounds/                         空村庄画面
 ├── synthetic/<YYYYMMDD>_<名称>_<数量>/      一组合成画面，由本 repo 画出
 ├── labels/<YYYYMMDD>_<来源>_<标注者>/       raw 画面的标注，以及训练与验证清单
 └── eval/                                    测试集，冻结不动
     ├── battle_cards/                        真实战斗卡片与其标注
+    ├── field/                               场地分割用的已标注真实主村庄画面
     ├── menus/                               测试检测器用的标注画面
     └── villages/                            测试建筑类别用的标注村庄画面
 ```
@@ -333,6 +335,38 @@ uv run --no-sync train experiment=village_v6_lite                               
 
     ```bash
     uv run --no-sync export experiment=village_v5 ckpt_path=/path/to/checkpoints/epoch_007.ckpt output_path=/path/to/coc-village.onnx
+    ```
+
+## 可部署场地分割
+
+独立的主村庄密集分割流程（`FieldNet` + `FieldLitModule`）在 stride 2（`576 x 1024` 输入对应 `288 x 512` 输出）预测 3 个通道：`playable`（50x50 菱形战场）、`no_deploy`（红线与向外扩张 1 格的不可下兵格）与 `wall`（精确 `1x1` 城墙格占地）。真值与伪标注掩码以 RGB PNG 存储，每通道数值为 `{0, 128, 255}`（`0` 负例、`128` 忽略、`255` 正例），搭配 `labels.json` 与可选的 `train.txt` / `val.txt` 清单。
+
+- **准备真实晶格标注与冻结测试集**：从 `raw/lattice/*.json` 生成 `eval/field/` 与 `labels/20261207_field_lattice_v1/`：
+
+    ```bash
+    uv run --no-sync prepare_field_labels
+    ```
+
+- **绘制合成场地数据**（含随机城墙隔间、红线开关变化、背景多样性与底部 HUD 掩码处理）：
+
+    ```bash
+    uv run --no-sync synthesize_field name=20261207_field_v1_15k count=15000
+    ```
+
+- **对真实日间画面生成伪标注**：使用双向水平翻转 TTA 与几何边界钳制（`no_deploy` 在 `[2, 48]` 外或 `y >= 727`、`wall` 在 `[3, 47]` 外或 `y >= 727` 一律设为 `0`）：
+
+    ```bash
+    uv run --no-sync pseudo_label_field experiment=field_v1 ckpt_path=/path/to/checkpoint.ckpt name=20261207_field_pseudo_v2
+    ```
+
+- **训练、评估、推理与导出**（`field_v2` 旗舰 `mobilenetv4_conv_medium` 与 `field_v2_lite` 高帧率 `mobilenetv4_conv_small`）：
+
+    ```bash
+    uv run --no-sync train experiment=field_v2
+    uv run --no-sync train experiment=field_v2_lite
+    uv run --no-sync evaluate experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync predict experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync export experiment=field_v2 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
     ```
 
 ## 运行训练
