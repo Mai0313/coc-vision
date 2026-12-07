@@ -1,0 +1,32 @@
+# @package _global_
+
+# Synthesize a home village field segmentation set under data/coc/synthetic/<name>/
+# uv run --no-sync synthesize_field name=20261207_field_synth_v1 count=4000
+
+defaults:
+  - _self_
+  - paths: default
+  - hydra: default
+  - optional local: default
+
+task_name: "synthesize_field"
+
+name: ???
+out_dir: ${paths.coc_data_dir}/synthetic/${name}
+count: 4000
+seed: 1
+workers: 6
+quality: 92
+image_size: [576, 1024]
+mask_size: [288, 512]
+preview_count: 16
+
+buildings_dir: ${paths.coc_data_dir}/raw/art/buildings/19.32.4
+icons_dir: ${paths.coc_data_dir}/raw/art/icons/19.32.4
+bubbles_dir: null
+editor_ground: ${paths.coc_data_dir}/raw/backgrounds/empty-base-edit-as-left.png
+eval_dir: ${paths.coc_data_dir}/eval
+hud_dirs:
+  - ${paths.coc_data_dir}/raw/screens/20261130_scout_farming
+  - ${paths.coc_data_dir}/raw/screens/20261201_scout_farming
+  - ${paths.coc_data_dir}/raw/screens/20261201_scout_armies
