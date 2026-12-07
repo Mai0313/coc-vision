@@ -1,0 +1,53 @@
+# @package _global_
+
+# Field segmentation v2 flagship (stride-2, Noisy Student pseudo-labels):
+# uv run --no-sync train experiment=field_v2
+
+defaults:
+  - override /data: field
+  - override /data/dataset: field_v2
+  - override /model: field
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["field", "v2"]
+
+seed: 12345
+
+data:
+  out_stride: 2
+  batch_size: 32
+  num_workers: 4
+
+model:
+  image_size: ${data.image_size}
+  out_stride: ${data.out_stride}
+  net:
+    backbone: mobilenetv4_conv_medium.e500_r256_in1k
+    out_stride: ${data.out_stride}
+    fpn_channels: 64
+    head_channels: 32
+
+trainer:
+  min_epochs: 1
+  max_epochs: 25
+  precision: bf16-mixed
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/mean_iou"
+    mode: "max"
+  early_stopping:
+    monitor: "val/mean_iou"
+    mode: "max"
+    patience: 10
+
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "field"
+  aim:
+    experiment: "field"

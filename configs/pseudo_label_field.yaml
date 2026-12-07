@@ -1,0 +1,41 @@
+# @package _global_
+
+# Pseudo-label real day screens for field segmentation using 2x flip TTA:
+# uv run --no-sync pseudo_label_field ckpt_path=/path/to/ckpt.ckpt
+
+defaults:
+  - data: field
+  - model: field
+  - callbacks: none
+  - logger: null
+  - trainer: default
+  - paths: default
+  - hydra: default
+  - experiment: null
+  - _self_
+
+  - optional local: default
+
+task_name: "pseudo_label_field"
+
+ckpt_path: ???
+name: "field_pseudo_v1"
+overwrite: false
+out_dir: ${paths.coc_data_dir}/labels/${name}
+screens_dir: ${paths.coc_data_dir}/raw/screens
+lattice_dir: ${paths.coc_data_dir}/raw/lattice
+eval_dir: ${paths.coc_data_dir}/eval
+image_size: [576, 1024]
+mask_size: [288, 512]
+pos_thr: 0.85
+neg_thr: 0.15
+agree_tol: 0.15
+max_period_diff: 0.6
+min_tta_iou: 0.96
+exclude_dirs:
+  - "20261129_scout_tests"
+val_folders:
+  - "20261206_attack_farming"
+  - "20261207_attack_farming"
+val_stem_files:
+  - ${paths.coc_data_dir}/labels/20261207_field_lattice_v1/val.txt

@@ -1,0 +1,13 @@
+defaults:
+  - _self_
+  - dataset: field_v1
+
+_target_: coc_vision.data.field_datamodule.FieldDataModule
+coc_data_dir: ${paths.coc_data_dir}
+real_share: 0.35
+eval_dir: ${paths.coc_data_dir}/eval
+image_size: [576, 1024]
+out_stride: 4
+batch_size: 8
+num_workers: 2
+pin_memory: true
