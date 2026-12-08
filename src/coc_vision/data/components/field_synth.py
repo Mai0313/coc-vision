@@ -21,7 +21,13 @@ from coc_vision.data.components.village_synth import (
     tile_corner,
     composite_rgba,
 )
-from coc_vision.models.components.field_geometry import MAP_SLOPE, FieldLattice, encode_field_mask
+from coc_vision.models.components.field_geometry import (
+    MAP_SLOPE,
+    HUD_BUTTON_BOXES,
+    FieldLattice,
+    encode_field_mask,
+    render_hud_button_mask,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -29,6 +35,12 @@ if TYPE_CHECKING:
 
 _BAND_TOP = 727
 _CLAN_BADGE = "Clan Castle"
+_HUD_BUTTON_PROBS: dict[str, float] = {
+    "end_battle": 1.0,
+    "boost_army": 0.80,
+    "boost_hero": 0.65,
+    "next_btn": 0.85,
+}
 _SCENERY_PRESETS: tuple[tuple[tuple[float, float, float], float], ...] = (
     ((1.15, 0.55, 0.45), 0.65),  # volcanic / lava glow
     ((0.95, 1.05, 1.25), 1.20),  # cool bright snow
@@ -127,8 +139,13 @@ def _apply_scenery_diversity(
             mix = np.eye(3, dtype=np.float32) + rng.normal(0.0, 0.25, (3, 3)).astype(np.float32)
             arr[outside] = (arr[outside] @ mix.T) * float(rng.uniform(0.45, 1.25))
 
-    # Vary inner grass brightness/tint and subtle tile checker contrast.
-    lawn_tint = rng.uniform(0.75, 1.22, size=3).astype(np.float32)
+    # Vary inner grass brightness/tint (incl. dark slate/underwater lawns) and tile checker.
+    if chance(rng, 0.25):
+        lawn_tint = np.asarray([0.55, 0.62, 0.72], dtype=np.float32) * rng.uniform(
+            0.85, 1.05, size=3
+        ).astype(np.float32)
+    else:
+        lawn_tint = rng.uniform(0.72, 1.22, size=3).astype(np.float32)
     arr[inside] = arr[inside] * lawn_tint
     if chance(rng, 0.65):
         ys, xs = np.mgrid[0:SCREEN_H, 0:SCREEN_W].astype(np.float32) + 0.5
@@ -229,8 +246,7 @@ class FieldRenderer:
     ) -> None:
         self.village = village
         self.config = config or FieldSynthConfig()
-        self.hud_rgba = Image.fromarray(hud, "RGBA") if hud is not None else None
-        self.hud_alpha_mask = (hud[..., 3] > 128) if hud is not None else None
+        self.hud_arr = np.asarray(hud, dtype=np.uint8).copy() if hud is not None else None
         self.battle_cards = [c.convert("RGBA") for c in battle_cards]
 
     def _layout_items(
@@ -380,9 +396,21 @@ class FieldRenderer:
 
         hud_opaque = np.zeros((SCREEN_H, SCREEN_W), dtype=bool)
         hud_opaque[_BAND_TOP:, :] = True
-        if self.hud_rgba is not None and self.hud_alpha_mask is not None:
-            out.paste(self.hud_rgba, (0, 0), self.hud_rgba)
-            hud_opaque |= self.hud_alpha_mask
+        if self.hud_arr is not None:
+            kept_buttons = {name: chance(rng, prob) for name, prob in _HUD_BUTTON_PROBS.items()}
+            hud_copy = self.hud_arr.copy()
+            active_buttons: dict[str, bool] = {}
+            for name, is_kept in kept_buttons.items():
+                x0, y0, x1, y1 = HUD_BUTTON_BOXES[name]
+                if not is_kept:
+                    hud_copy[y0:y1, x0:x1, 3] = 0
+                    active_buttons[name] = False
+                else:
+                    active_buttons[name] = bool((hud_copy[y0:y1, x0:x1, 3] > 128).any())
+            hud_img = Image.fromarray(hud_copy, "RGBA")
+            out.paste(hud_img, (0, 0), hud_img)
+            hud_opaque |= hud_copy[..., 3] > 128
+            hud_opaque |= render_hud_button_mask(active_buttons, (SCREEN_H, SCREEN_W))
         return out, hud_opaque
 
     def render(self, rng: np.random.Generator) -> FieldSample:

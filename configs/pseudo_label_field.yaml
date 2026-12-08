@@ -32,6 +32,8 @@ neg_thr: 0.15
 agree_tol: 0.15
 max_period_diff: 0.6
 min_tta_iou: 0.96
+clamp_hud_buttons: true
+close_false_holes: true
 exclude_dirs:
   - "20261129_scout_tests"
 val_folders:

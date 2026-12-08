@@ -24,7 +24,10 @@ from coc_vision.models.components.field_geometry import (
     FIELD_CHANNELS,
     FieldLattice,
     encode_field_mask,
+    detect_hud_buttons,
     fit_lattice_from_mask,
+    render_hud_button_mask,
+    classify_no_deploy_holes,
 )
 from coc_vision.data.components.unit_icon_datasets import to_tensor
 
@@ -39,6 +42,8 @@ _PROJECT_ROOT = setup_project_root(__file__)
 _CONFIG_DIR = str(_PROJECT_ROOT / "configs")
 
 log = RankedLogger(__name__, rank_zero_only=True)
+# Real red-line-ON frames carry thousands of isometric red pixels along the no_deploy boundary vs <= 35 on OFF frames.
+_MIN_BOUNDARY_RED_PX = 100
 
 
 def _sha256(path: Path) -> str:
@@ -211,7 +216,10 @@ def _load_val_stems(paths: Iterable[str]) -> set[str]:
 
 
 def _apply_geometric_clamp(
-    no_deploy_u8: np.ndarray, wall_u8: np.ndarray, lattice: FieldLattice
+    no_deploy_u8: np.ndarray,
+    wall_u8: np.ndarray,
+    lattice: FieldLattice,
+    extra_hud_mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Clamp `no_deploy` outside `[2, 48]` / HUD and `wall` outside `[3, 47]` / HUD to `MASK_NEG`."""
     mh, mw = no_deploy_u8.shape
@@ -223,14 +231,88 @@ def _apply_geometric_clamp(
         out_hw, screen_hw=(SCREEN_H, SCREEN_W), lo=2.0, hi=48.0
     )
     ys = (np.arange(mh, dtype=np.float32) + 0.5) * (SCREEN_H / mh)
-    hud_bottom = (ys >= 727.0)[:, None]
+    hud_mask = (ys >= 727.0)[:, None]
+    if extra_hud_mask is not None:
+        hud_mask = hud_mask | extra_hud_mask
 
     clamped_nd = no_deploy_u8.copy()
-    clamped_nd[(~no_deploy_bounds) | hud_bottom] = MASK_NEG
+    clamped_nd[(~no_deploy_bounds) | hud_mask] = MASK_NEG
 
     clamped_wall = wall_u8.copy()
-    clamped_wall[(~buildable_mask) | hud_bottom] = MASK_NEG
+    clamped_wall[(~buildable_mask) | hud_mask] = MASK_NEG
     return clamped_nd, clamped_wall
+
+
+def _refine_no_deploy_holes(
+    screen_rgb: np.ndarray,
+    no_deploy_u8: np.ndarray,
+    avg_nd: np.ndarray,
+    lattice: FieldLattice,
+    hud_mask: np.ndarray,
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Close false interior `no_deploy` holes and mark ambiguous holes as `MASK_IGNORE`."""
+    mh, mw = no_deploy_u8.shape
+    nd_bounds = lattice.render_diamond_mask(
+        (mh, mw), screen_hw=(SCREEN_H, SCREEN_W), lo=2.0, hi=48.0
+    )
+    valid_fill = nd_bounds & (~hud_mask)
+    # Threshold raw averaged probability so uncertain 128 pixels inside tiny holes still count as enclosed.
+    nd_bin = (avg_nd >= 0.5) & valid_fill
+    false_hole_mask, ambiguous_hole_mask, hole_stats = classify_no_deploy_holes(
+        screen_rgb, nd_bin, nd_bounds, hud_mask, min_boundary_red_px=_MIN_BOUNDARY_RED_PX
+    )
+    out = no_deploy_u8.copy()
+    out[false_hole_mask & valid_fill] = MASK_POS
+    out[ambiguous_hole_mask & valid_fill] = MASK_IGNORE
+    return out, hole_stats
+
+
+def _postprocess_masks(
+    screen_rgb: np.ndarray,
+    p1: np.ndarray,
+    p2: np.ndarray,
+    active_lat: FieldLattice,
+    cfg: DictConfig,
+) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
+    """Threshold, geometrically clamp, and optionally refine `no_deploy` and `wall` masks."""
+    pos_thr = float(cfg.pos_thr)
+    neg_thr = float(cfg.neg_thr)
+    agree_tol = float(cfg.agree_tol)
+    clamp_hud_buttons = bool(cfg.get("clamp_hud_buttons", True))
+    close_false_holes = bool(cfg.get("close_false_holes", True))
+
+    no_deploy_u8 = _threshold_tta(p1[1], p2[1], pos_thr, neg_thr, agree_tol)
+    wall_u8 = _threshold_tta(p1[2], p2[2], pos_thr, neg_thr, agree_tol)
+
+    mh, mw = no_deploy_u8.shape
+    ys = (np.arange(mh, dtype=np.float32) + 0.5) * (SCREEN_H / mh)
+    hud_bottom = (ys >= 727.0)[:, None]
+    btn_mask: np.ndarray | None = None
+    hud_buttons_clamped = 0
+    if clamp_hud_buttons:
+        active_btns = detect_hud_buttons(screen_rgb)
+        btn_mask = render_hud_button_mask(active_btns, (mh, mw))
+        hud_buttons_clamped = sum(1 for v in active_btns.values() if v)
+    hud_mask = (hud_bottom | btn_mask) if btn_mask is not None else hud_bottom
+
+    no_deploy_u8, wall_u8 = _apply_geometric_clamp(
+        no_deploy_u8, wall_u8, active_lat, extra_hud_mask=btn_mask
+    )
+    hole_stats: dict[str, int] = {}
+    if close_false_holes:
+        avg_nd = 0.5 * (p1[1] + p2[1])
+        no_deploy_u8, hole_stats = _refine_no_deploy_holes(
+            screen_rgb, no_deploy_u8, avg_nd, active_lat, hud_mask
+        )
+
+    frame_stats = {
+        "real_holes_kept": int(hole_stats.get("real_holes", 0)),
+        "false_holes_closed": int(hole_stats.get("false_holes", 0)),
+        "ambiguous_holes_ignored": int(hole_stats.get("ambiguous_holes", 0)),
+        "false_hole_px_closed": int(hole_stats.get("false_hole_px", 0)),
+        "hud_buttons_clamped": hud_buttons_clamped,
+    }
+    return no_deploy_u8, wall_u8, frame_stats
 
 
 def _label_one_frame(
@@ -239,14 +321,11 @@ def _label_one_frame(
     device: torch.device,
     cfg: DictConfig,
     lattice_index: dict[str, dict[str, Any]],
-) -> tuple[str, dict[str, Any], np.ndarray] | None:
-    """Run 2x flip-TTA on one frame and return `(kind, record_meta, mask_rgb)` or `None`."""
+) -> tuple[str, dict[str, Any], np.ndarray, dict[str, int]] | None:
+    """Run 2x flip-TTA on one frame and return `(kind, record_meta, mask_rgb, frame_stats)` or `None`."""
     image_size = (int(cfg.image_size[0]), int(cfg.image_size[1]))
     mask_cfg = cfg.get("mask_size", (288, 512))
     mask_size = (int(mask_cfg[0]), int(mask_cfg[1]))
-    pos_thr = float(cfg.pos_thr)
-    neg_thr = float(cfg.neg_thr)
-    agree_tol = float(cfg.agree_tol)
     max_period_diff = float(cfg.max_period_diff)
     min_tta_iou = float(cfg.min_tta_iou)
     coc_root = Path(str(cfg.paths.coc_data_dir)).resolve()
@@ -256,7 +335,9 @@ def _label_one_frame(
         raise ValueError(msg)
 
     with Image.open(resolved_path) as im:
-        img_t = to_tensor(im, image_size).unsqueeze(0).to(device)
+        rgb = im.convert("RGB")
+        screen_rgb = np.asarray(rgb, dtype=np.uint8)
+        img_t = to_tensor(rgb, image_size).unsqueeze(0).to(device)
     p1_t = torch.sigmoid(model.forward(img_t))
     p2_t = torch.sigmoid(model.forward(img_t.flip(-1))).flip(-1)
     if p1_t.shape[-2:] != mask_size:
@@ -292,13 +373,13 @@ def _label_one_frame(
         ):
             return None
         active_lat = fitted
-        playable_u8 = _threshold_tta(p1[0], p2[0], pos_thr, neg_thr, agree_tol)
+        playable_u8 = _threshold_tta(
+            p1[0], p2[0], float(cfg.pos_thr), float(cfg.neg_thr), float(cfg.agree_tol)
+        )
         kind = "fitted"
 
     lat_out = {"period": active_lat.period, "u0": active_lat.u0, "v0": active_lat.v0}
-    no_deploy_u8 = _threshold_tta(p1[1], p2[1], pos_thr, neg_thr, agree_tol)
-    wall_u8 = _threshold_tta(p1[2], p2[2], pos_thr, neg_thr, agree_tol)
-    no_deploy_u8, wall_u8 = _apply_geometric_clamp(no_deploy_u8, wall_u8, active_lat)
+    no_deploy_u8, wall_u8, frame_stats = _postprocess_masks(screen_rgb, p1, p2, active_lat, cfg)
     mask_rgb = encode_field_mask(playable_u8, no_deploy_u8, wall_u8)
     record = {
         "id": rec_id,
@@ -309,7 +390,7 @@ def _label_one_frame(
         "anchor": anchor,
         "source": "pseudo_real",
     }
-    return kind, record, mask_rgb
+    return kind, record, mask_rgb, frame_stats
 
 
 @torch.inference_mode()
@@ -358,14 +439,23 @@ def run_pseudo_label_field(cfg: DictConfig) -> dict[str, Any]:
     train_ids: list[str] = []
     val_ids: list[str] = []
     counts = {"both_red": 0, "fitted": 0, "rejected": 0}
+    agg_stats = {
+        "real_holes_kept": 0,
+        "false_holes_closed": 0,
+        "ambiguous_holes_ignored": 0,
+        "false_hole_px_closed": 0,
+        "hud_buttons_clamped": 0,
+    }
 
     for path in screen_paths:
         res = _label_one_frame(model, path, device, cfg, lattice_index)
         if res is None:
             counts["rejected"] += 1
             continue
-        kind, record, mask_rgb = res
+        kind, record, mask_rgb, frame_stats = res
         counts[kind] += 1
+        for k, v in frame_stats.items():
+            agg_stats[k] += v
         Image.fromarray(mask_rgb, mode="RGB").save(masks_dir / str(record["mask"]))
         records.append(record)
         rec_id = str(record["id"])
@@ -400,6 +490,7 @@ def run_pseudo_label_field(cfg: DictConfig) -> dict[str, Any]:
         "rejected_fit": counts["rejected"],
         "train_count": len(train_ids),
         "val_count": len(val_ids),
+        **agg_stats,
     }
     (out_dir / "pseudo_stats.json").write_text(
         json.dumps(stats, ensure_ascii=False, indent=1), encoding="utf-8"

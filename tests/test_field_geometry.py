@@ -12,10 +12,15 @@ from coc_vision.models.components.field_geometry import (
     BUILD_INSET,
     MASK_IGNORE,
     FIELD_CHANNELS,
+    HUD_BUTTON_BOXES,
     FieldLattice,
     decode_field_mask,
     encode_field_mask,
+    detect_hud_buttons,
+    filter_iso_red_stroke,
     fit_lattice_from_mask,
+    render_hud_button_mask,
+    classify_no_deploy_holes,
     red_line_boundary_metrics,
 )
 
@@ -143,3 +148,232 @@ def test_red_line_boundary_metrics() -> None:
     assert metrics["red_pixels"] < 1000.0
     assert metrics["boundary_hit_rate"] > 0.95
     assert metrics["mean_dist_px"] < 4.0
+
+
+def _paint_pill(
+    rgb: np.ndarray,
+    box: tuple[int, int, int, int],
+    inner_color: tuple[int, int, int],
+    *,
+    with_border: bool = True,
+) -> None:
+    """Paint a synthetic HUD pill button into ``rgb`` for testing."""
+    x0, y0, x1, y1 = box
+    rgb[y0:y1, x0:x1] = inner_color
+    if with_border:
+        rgb[y0 : y0 + 4, x0:x1] = (20, 20, 20)
+        rgb[y1 - 4 : y1, x0:x1] = (20, 20, 20)
+
+
+def test_detect_hud_buttons_and_render_mask() -> None:
+    """Verify HUD pill detection, scale invariance, border guard, and mask rendering."""
+    rgb = np.full((900, 1600, 3), (80, 140, 60), dtype=np.uint8)
+    _paint_pill(rgb, HUD_BUTTON_BOXES["end_battle"], (220, 40, 40))
+    _paint_pill(rgb, HUD_BUTTON_BOXES["boost_army"], (140, 90, 230))
+    _paint_pill(rgb, HUD_BUTTON_BOXES["boost_hero"], (140, 90, 230))
+    _paint_pill(rgb, HUD_BUTTON_BOXES["next_btn"], (235, 150, 30))
+
+    detected = detect_hud_buttons(rgb)
+    assert detected == {
+        "end_battle": True,
+        "boost_army": True,
+        "boost_hero": True,
+        "next_btn": True,
+    }
+
+    # Verify resized input also works.
+    small = rgb[::2, ::2]
+    assert detect_hud_buttons(small) == detected
+
+    # Drop boost_hero and next_btn, and paint purple without dark border on boost_army.
+    rgb[
+        HUD_BUTTON_BOXES["boost_hero"][1] : HUD_BUTTON_BOXES["boost_hero"][3],
+        HUD_BUTTON_BOXES["boost_hero"][0] : HUD_BUTTON_BOXES["boost_hero"][2],
+    ] = (80, 140, 60)
+    rgb[
+        HUD_BUTTON_BOXES["next_btn"][1] : HUD_BUTTON_BOXES["next_btn"][3],
+        HUD_BUTTON_BOXES["next_btn"][0] : HUD_BUTTON_BOXES["next_btn"][2],
+    ] = (80, 140, 60)
+    _paint_pill(rgb, HUD_BUTTON_BOXES["boost_army"], (140, 90, 230), with_border=False)
+
+    partial = detect_hud_buttons(rgb)
+    assert partial == {
+        "end_battle": True,
+        "boost_army": False,
+        "boost_hero": False,
+        "next_btn": False,
+    }
+
+    mask = render_hud_button_mask(partial, (288, 512))
+    assert mask.shape == (288, 512)
+    assert mask.dtype == np.bool_
+    assert mask[210, 35]
+    assert not mask[210, 110]
+    assert not mask[200, 460]
+
+    mask_hd = render_hud_button_mask({"end_battle": True, "next_btn": True}, (576, 1024))
+    assert mask_hd.shape == (576, 1024)
+    assert mask_hd[425, 70]
+    assert mask_hd[400, 920]
+    assert not mask_hd[425, 220]
+
+
+def test_filter_iso_red_stroke() -> None:
+    """Verify isometric +-0.75 orientation filter preserves CoC slopes and drops clutter."""
+    mask = np.zeros((120, 160), dtype=bool)
+    for dx in range(41):
+        mask[30 + round(0.75 * dx), 20 + dx] = True
+        mask[80 - round(0.75 * dx), 80 + dx] = True
+
+    # Non-isometric clutter: isolated 2x2 dot and horizontal bar.
+    mask[15:17, 130:132] = True
+    mask[105, 20:35] = True
+
+    filtered = filter_iso_red_stroke(mask)
+    assert filtered[30:62, 20:61].sum() > 30
+    assert filtered[50:81, 80:121].sum() > 30
+    assert not filtered[15:17, 130:132].any()
+    assert not filtered[105, 20:35].any()
+
+
+def test_classify_no_deploy_holes() -> None:
+    """Verify real red-outlined holes are kept while dark/flower false holes are flagged."""
+    hm, wm = 288, 512
+    rgb = np.full((900, 1600, 3), (80, 140, 60), dtype=np.uint8)
+    bounds = np.zeros((hm, wm), dtype=bool)
+    bounds[40:230, 80:430] = True
+    nd_mask = bounds.copy()
+
+    # 1. Real diamond hole centered at (cx=600, cy=360) with isometric +-0.75 red outline.
+    lat = FieldLattice.from_center(800.0, 450.0, 20.0)
+    xs = (np.arange(wm, dtype=np.float64) + 0.5) * (1600 / wm)
+    ys = (np.arange(hm, dtype=np.float64) + 0.5) * (900 / hm)
+    u = ys[:, None] - 0.75 * xs[None, :]
+    v = ys[:, None] + 0.75 * xs[None, :]
+    ti = (lat.u0 - u) / lat.period
+    tj = (v - lat.v0) / lat.period
+    real_hole_m = (ti >= 12.0) & (ti <= 16.0) & (tj >= 12.0) & (tj <= 16.0)
+    nd_mask[real_hole_m] = False
+
+    # Paint matching isometric red outline on 1600x900 screen_rgb around tile [12, 16]^2.
+    for s in np.linspace(12.0, 16.0, 400):
+        for pi, pj in ((12.0, s), (16.0, s), (s, 12.0), (s, 16.0)):
+            px, py = lat.at(pi, pj)
+            rgb[round(py), round(px)] = (230, 30, 30)
+
+    # 2. False dark hole (no red outline, ~10x10 mask px < 2500 screen px).
+    nd_mask[140:150, 300:310] = False
+
+    # 3. False hole with a tiny 3x3 red flower dot inside (~8x10 mask px < 2500 screen px).
+    nd_mask[100:108, 330:340] = False
+    rgb[325:328, 1045:1048] = (230, 30, 30)
+
+    # 4. Exterior gap touching bounds edge (must not be classified as an interior hole).
+    nd_mask[40:55, 200:220] = False
+
+    false_m, ambig_m, stats = classify_no_deploy_holes(rgb, nd_mask, bounds)
+    assert stats["real_holes"] == 1
+    assert stats["false_holes"] == 2
+    assert stats["ambiguous_holes"] == 0
+    assert not false_m[real_hole_m].any()
+    assert not ambig_m.any()
+    assert false_m[145, 305]
+    assert false_m[104, 335]
+    assert not false_m[45, 210]
+
+
+def test_classify_large_courtyard_is_ambiguous() -> None:
+    """Verify enclosed courtyards > max_false_hole_area without red stroke become ambiguous."""
+    hm, wm = 288, 512
+    rgb = np.full((900, 1600, 3), (80, 140, 60), dtype=np.uint8)
+    bounds = np.zeros((hm, wm), dtype=bool)
+    bounds[30:240, 60:450] = True
+    nd_mask = bounds.copy()
+
+    # Giant enclosed courtyard (~60x60 mask px = ~35,000 screen px > 2500) with no red stroke.
+    nd_mask[80:140, 200:260] = False
+
+    false_m, ambig_m, stats = classify_no_deploy_holes(rgb, nd_mask, bounds)
+    assert stats["real_holes"] == 0
+    assert stats["false_holes"] == 0
+    assert stats["ambiguous_holes"] == 1
+    assert not false_m.any()
+    assert ambig_m[110, 230]
+
+
+def test_classify_holes_absent_bottom_hud_top_panel_resizing_and_red_off() -> None:
+    """Verify lower-left real hole, top-panel ambiguity, 576x1024 scaling, and red-OFF skip."""
+    hm, wm = 288, 512
+    lat = FieldLattice.from_center(800.0, 450.0, 20.0)
+    xs = (np.arange(wm, dtype=np.float64) + 0.5) * (1600 / wm)
+    ys = (np.arange(hm, dtype=np.float64) + 0.5) * (900 / hm)
+    u = ys[:, None] - 0.75 * xs[None, :]
+    v = ys[:, None] + 0.75 * xs[None, :]
+    ti = (lat.u0 - u) / lat.period
+    tj = (v - lat.v0) / lat.period
+
+    # (a) Real 3x3 hole at tiles [7, 10] x [29, 32] (~screen (653, 670), under absent boost_hero).
+    rgb = np.full((900, 1600, 3), (80, 140, 60), dtype=np.uint8)
+    bounds = np.zeros((hm, wm), dtype=bool)
+    bounds[150:230, 140:280] = True
+    nd_mask = bounds.copy()
+    real_hole = (ti >= 7.0) & (ti <= 10.0) & (tj >= 29.0) & (tj <= 32.0)
+    nd_mask[real_hole] = False
+    for s in np.linspace(7.0, 10.0, 400):
+        for pi, pj in ((s, 29.0), (s, 32.0)):
+            px, py = lat.at(pi, pj)
+            rgb[round(py), round(px)] = (230, 30, 30)
+    for s in np.linspace(29.0, 32.0, 400):
+        for pi, pj in ((7.0, s), (10.0, s)):
+            px, py = lat.at(pi, pj)
+            rgb[round(py), round(px)] = (230, 30, 30)
+
+    hud_mask = render_hud_button_mask({"end_battle": True}, (hm, wm))
+    false_m, _ambig_m, stats = classify_no_deploy_holes(rgb, nd_mask, bounds, hud_mask=hud_mask)
+    assert stats["real_holes"] == 1
+    assert stats["false_holes"] == 0
+    assert not false_m[real_hole].any()
+
+    # (b) Non-1600x900 (576x1024) input gives consistent real-hole classification.
+    rgb_1024 = np.full((576, 1024, 3), (80, 140, 60), dtype=np.uint8)
+    for s in np.linspace(7.0, 10.0, 400):
+        for pi, pj in ((s, 29.0), (s, 32.0)):
+            px, py = lat.at(pi, pj)
+            rgb_1024[round(py * 576 / 900), round(px * 1024 / 1600)] = (230, 30, 30)
+    for s in np.linspace(29.0, 32.0, 400):
+        for pi, pj in ((7.0, s), (10.0, s)):
+            px, py = lat.at(pi, pj)
+            rgb_1024[round(py * 576 / 900), round(px * 1024 / 1600)] = (230, 30, 30)
+    false_1024, _, stats_1024 = classify_no_deploy_holes(
+        rgb_1024, nd_mask, bounds, hud_mask=hud_mask
+    )
+    assert stats_1024["real_holes"] == 1
+    assert stats_1024["false_holes"] == 0
+    assert not false_1024[real_hole].any()
+
+    # (c) Hole overlapping _TOP_UI_PANELS becomes ambiguous, not false.
+    bounds_top = np.zeros((hm, wm), dtype=bool)
+    bounds_top[10:80, 50:150] = True
+    nd_top = bounds_top.copy()
+    nd_top[25:35, 95:105] = False
+    false_top, ambig_top, stats_top = classify_no_deploy_holes(rgb, nd_top, bounds_top)
+    assert stats_top["ambiguous_holes"] == 1
+    assert stats_top["false_holes"] == 0
+    assert not false_top.any()
+    assert ambig_top[30, 100]
+
+    # (d) min_boundary_red_px skips closing on a red-line-OFF screen.
+    green = np.full((900, 1600, 3), (80, 140, 60), dtype=np.uint8)
+    false_off, ambig_off, stats_off = classify_no_deploy_holes(
+        green, nd_mask, bounds, hud_mask=hud_mask, min_boundary_red_px=100
+    )
+    assert stats_off == {
+        "real_holes": 0,
+        "false_holes": 0,
+        "ambiguous_holes": 0,
+        "real_hole_px": 0,
+        "false_hole_px": 0,
+        "ambiguous_hole_px": 0,
+    }
+    assert not false_off.any()
+    assert not ambig_off.any()

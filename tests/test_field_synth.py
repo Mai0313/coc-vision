@@ -18,6 +18,7 @@ from coc_vision.models.components.field_geometry import (
     MASK_POS,
     MASK_IGNORE,
     FIELD_CHANNELS,
+    HUD_BUTTON_BOXES,
     FieldLattice,
     decode_field_mask,
 )
@@ -352,3 +353,55 @@ def test_prepare_field_labels_eval_and_leak_guard(tmp_path: Path) -> None:
     assert "20261206_attack_farming__shared_stem" in val_ids
     assert len(val_ids) == 5  # 2 attack_farming + 3 stratified scout
     assert len(train_ids) == 5  # 2 attack_farming + 3 remaining scout
+
+
+def test_conditional_hud_buttons_drop_and_keep(tmp_path: Path) -> None:
+    """Verify _apply_hud randomly drops optional buttons without zeroing dropped boxes."""
+    bdir = _write_fake_buildings_dir(tmp_path)
+    village = VillageRenderer(bdir, load_buildings(bdir))
+
+    hud = np.zeros((900, 1600, 4), dtype=np.uint8)
+    for box in HUD_BUTTON_BOXES.values():
+        x0, y0, x1, y1 = box
+        hud[y0:y1, x0:x1] = (200, 50, 220, 255)
+
+    renderer = FieldRenderer(village=village, config=FieldSynthConfig(p_hud=1.0), hud=hud)
+    base = Image.new("RGB", (1600, 900), (80, 140, 60))
+
+    hero_kept = 0
+    hero_dropped = 0
+    for seed in range(25):
+        out_img, hud_opaque = renderer._apply_hud(base.copy(), np.random.default_rng(seed))
+        out_arr = np.asarray(out_img)
+        # end_battle has p=1.0 so it must always be opaque and drawn.
+        assert hud_opaque[670, 100]
+        assert tuple(out_arr[670, 100].tolist()) == (200, 50, 220)
+        if hud_opaque[670, 620]:
+            hero_kept += 1
+            assert tuple(out_arr[670, 620].tolist()) == (200, 50, 220)
+        else:
+            hero_dropped += 1
+            assert tuple(out_arr[670, 620].tolist()) == (80, 140, 60)
+
+    assert hero_kept > 0
+    assert hero_dropped > 0
+
+
+def test_partial_hud_does_not_zero_absent_button_boxes(tmp_path: Path) -> None:
+    """Verify _apply_hud only masks HUD buttons that actually have opaque pixels in hud."""
+    bdir = _write_fake_buildings_dir(tmp_path)
+    village = VillageRenderer(bdir, load_buildings(bdir))
+
+    hud = np.zeros((900, 1600, 4), dtype=np.uint8)
+    x0, y0, x1, y1 = HUD_BUTTON_BOXES["end_battle"]
+    hud[y0:y1, x0:x1] = (200, 50, 220, 255)
+
+    renderer = FieldRenderer(village=village, config=FieldSynthConfig(p_hud=1.0), hud=hud)
+    base = Image.new("RGB", (1600, 900), (80, 140, 60))
+
+    for seed in range(10):
+        _, hud_opaque = renderer._apply_hud(base.copy(), np.random.default_rng(seed))
+        assert hud_opaque[670, 100]
+        assert not hud_opaque[670, 350]
+        assert not hud_opaque[670, 620]
+        assert not hud_opaque[640, 1450]

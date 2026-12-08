@@ -347,26 +347,26 @@ uv run --no-sync train experiment=village_v6_lite                               
     uv run --no-sync prepare_field_labels
     ```
 
-- **繪製合成場地資料**（含隨機城牆隔間、紅線開關變化、背景多樣性與底部 HUD 遮罩處理）：
+- **繪製合成場地資料**（含隨機城牆隔間、紅線開關變化、深色石板/水底草地多樣性與條件式 HUD 按鈕遮罩處理）：
 
     ```bash
-    uv run --no-sync synthesize_field name=20261207_field_v1_15k count=15000
+    uv run --no-sync synthesize_field name=20261208_field_v3_15k count=15000
     ```
 
-- **對真實日間畫面產生偽標註**：使用雙向水平翻轉 TTA 與幾何邊界鉗制（`no_deploy` 在 `[2, 48]` 外或 `y >= 727`、`wall` 在 `[3, 47]` 外或 `y >= 727` 一律設為 `0`）：
+- **對真實日間畫面產生偽標註**：使用雙向水平翻轉 TTA、幾何邊界鉗制（`no_deploy` 在 `[2, 48]` 外或 `y >= 727`、`wall` 在 `[3, 47]` 外或 `y >= 727` 一律設為 `0`）、啟用 HUD 按鈕遮罩鉗制（`clamp_hud_buttons=true`）與等距紅線偽空洞閉合（`close_false_holes=true`）：
 
     ```bash
-    uv run --no-sync pseudo_label_field experiment=field_v1 ckpt_path=/path/to/checkpoint.ckpt name=20261207_field_pseudo_v2
+    uv run --no-sync pseudo_label_field experiment=field_v2 ckpt_path=/path/to/checkpoint.ckpt name=20261208_field_pseudo_v3
     ```
 
-- **訓練、評估、推論與匯出**（`field_v2` 旗艦 `mobilenetv4_conv_medium` 與 `field_v2_lite` 高幀率 `mobilenetv4_conv_small`）：
+- **訓練、評估、推論與匯出**（`field_v3` 旗艦 `mobilenetv4_conv_medium` 與 `field_v3_lite` 高幀率 `mobilenetv4_conv_small`）：
 
     ```bash
-    uv run --no-sync train experiment=field_v2
-    uv run --no-sync train experiment=field_v2_lite
-    uv run --no-sync evaluate experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-    uv run --no-sync predict experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-    uv run --no-sync export experiment=field_v2 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
+    uv run --no-sync train experiment=field_v3
+    uv run --no-sync train experiment=field_v3_lite
+    uv run --no-sync evaluate experiment=field_v3 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync predict experiment=field_v3 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync export experiment=field_v3 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
     ```
 
 ## 執行訓練
