@@ -9,10 +9,12 @@ from hydra import compose, initialize_config_dir
 import numpy as np
 import torch
 import pytest
-from omegaconf import ListConfig
+from omegaconf import OmegaConf, ListConfig
+from hydra.utils import instantiate
 
 from coc_vision.pseudo_label_field import (
     _extract_lattice,
+    _postprocess_masks,
     _load_lattice_index,
     _collect_screen_paths,
     _apply_geometric_clamp,
@@ -29,8 +31,11 @@ from coc_vision.models.components.field_geometry import (
     SCREEN_W,
     MASK_IGNORE,
     FIELD_CHANNELS,
+    HUD_BUTTON_BOXES,
     FieldLattice,
     encode_field_mask,
+    detect_hud_buttons,
+    render_hud_button_mask,
 )
 
 
@@ -429,3 +434,127 @@ def test_run_pseudo_label_field_e2e(tmp_path: Path) -> None:
 
     with pytest.raises(FileExistsError, match="Refusing to overwrite"):
         run_pseudo_label_field(cfg)
+
+
+def test_field_v3_hydra_configs() -> None:
+    """Verify `field_v3` and `field_v3_lite` Hydra composition and `FieldLitModule` instantiation."""
+    config_dir = str(Path(__file__).resolve().parents[1] / "configs")
+    with initialize_config_dir(version_base="1.3", config_dir=config_dir):
+        cfg_v3 = compose(
+            config_name="train.yaml",
+            overrides=["experiment=field_v3", "model.net.pretrained=false"],
+        )
+        cfg_v3_lite = compose(
+            config_name="train.yaml",
+            overrides=["experiment=field_v3_lite", "model.net.pretrained=false"],
+        )
+    assert float(cfg_v3.data.real_share) == pytest.approx(0.45)
+    assert float(cfg_v3_lite.data.real_share) == pytest.approx(0.45)
+    assert list(cfg_v3.model.channel_weights) == [1.0, 2.5, 1.0]
+    assert list(cfg_v3_lite.model.channel_weights) == [1.0, 2.5, 1.0]
+
+    lit = instantiate(cfg_v3.model)
+    assert isinstance(lit, FieldLitModule)
+    assert lit._channel_weights == (1.0, 2.5, 1.0)
+
+
+def _make_postprocess_fixture() -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, FieldLattice, dict[str, np.ndarray]
+]:
+    """Build a synthetic 1600x900 screen and flip-TTA probabilities for `_postprocess_masks` tests."""
+    screen = np.full((SCREEN_H, SCREEN_W, 3), 90, dtype=np.uint8)
+    x0, y0, x1, y1 = HUD_BUTTON_BOXES["boost_hero"]
+    screen[y0:y1, x0:x1] = (20, 20, 20)
+    screen[y0 + 10 : y1 - 10, x0 + 12 : x1 - 12] = (100, 120, 220)
+
+    yy, xx = np.mgrid[0:SCREEN_H, 0:SCREEN_W]
+    iso_dist = np.abs(yy - 320.0) + 0.75 * np.abs(xx - 620.0)
+    red_ring = (iso_dist >= 22.0) & (iso_dist <= 24.5)
+    screen[red_ring] = (230, 30, 30)
+
+    mh, mw = 288, 512
+    lat = FieldLattice.from_center(800.0, 450.0, 22.0)
+    nd_bounds = lat.render_diamond_mask((mh, mw), screen_hw=(SCREEN_H, SCREEN_W), lo=2.0, hi=48.0)
+
+    active = detect_hud_buttons(screen)
+    assert active["boost_hero"] is True
+    btn_mask = render_hud_button_mask(active, (mh, mw))
+    assert (btn_mask & nd_bounds).any()
+
+    my, mx = np.mgrid[0:mh, 0:mw]
+    sy_m = (my + 0.5) * (SCREEN_H / mh)
+    sx_m = (mx + 0.5) * (SCREEN_W / mw)
+    real_hole = (np.abs(sy_m - 320.0) + 0.75 * np.abs(sx_m - 620.0)) < 21.0
+    false_hole = (np.abs(sy_m - 320.0) <= 10.0) & (np.abs(sx_m - 980.0) <= 10.0)
+    large_courtyard = (np.abs(sy_m - 500.0) <= 30.0) & (np.abs(sx_m - 800.0) <= 30.0)
+
+    p1 = np.full((3, mh, mw), 0.95, dtype=np.float32)
+    p2 = np.full((3, mh, mw), 0.95, dtype=np.float32)
+    for hole in (real_hole, false_hole, large_courtyard):
+        p1[1, hole] = 0.05
+        p2[1, hole] = 0.05
+    fh_y, fh_x = np.nonzero(false_hole)
+    p1[1, fh_y[0], fh_x[0]] = 0.45
+    p2[1, fh_y[0], fh_x[0]] = 0.15
+
+    ys = (np.arange(mh, dtype=np.float32) + 0.5) * (SCREEN_H / mh)
+    hud_mask = (ys >= 727.0)[:, None] | btn_mask
+    masks = {
+        "nd_bounds": nd_bounds,
+        "btn_mask": btn_mask,
+        "hud_mask": hud_mask,
+        "real_hole": real_hole,
+        "false_hole": false_hole,
+        "large_courtyard": large_courtyard,
+        "red_ring": red_ring,
+        "uncertain_yx": np.array([fh_y[0], fh_x[0]]),
+    }
+    return screen, p1, p2, lat, masks
+
+
+def test_pseudo_label_clamp_hud_buttons_and_close_false_holes() -> None:
+    """Verify `_postprocess_masks` HUD clamping, false-hole closing, and red-line-OFF guard."""
+    screen, p1, p2, lat, m = _make_postprocess_fixture()
+    uy, ux = int(m["uncertain_yx"][0]), int(m["uncertain_yx"][1])
+    valid_fill = m["nd_bounds"] & (~m["hud_mask"])
+
+    cfg_on = OmegaConf.create({
+        "pos_thr": 0.85,
+        "neg_thr": 0.15,
+        "agree_tol": 0.15,
+        "clamp_hud_buttons": True,
+        "close_false_holes": True,
+    })
+    nd_on, wall_on, stats_on = _postprocess_masks(screen, p1, p2, lat, cfg_on)
+    assert stats_on["hud_buttons_clamped"] == 1
+    assert stats_on["real_holes_kept"] == 1
+    assert stats_on["false_holes_closed"] == 1
+    assert stats_on["ambiguous_holes_ignored"] == 1
+    assert np.all(nd_on[m["btn_mask"]] == MASK_NEG)
+    assert np.all(wall_on[m["btn_mask"]] == MASK_NEG)
+    assert np.all(nd_on[m["real_hole"] & valid_fill] == MASK_NEG)
+    assert np.all(nd_on[m["false_hole"] & valid_fill] == MASK_POS)
+    assert np.all(nd_on[m["large_courtyard"] & valid_fill] == MASK_IGNORE)
+
+    cfg_off = OmegaConf.create({
+        "pos_thr": 0.85,
+        "neg_thr": 0.15,
+        "agree_tol": 0.15,
+        "clamp_hud_buttons": False,
+        "close_false_holes": False,
+    })
+    nd_off, wall_off, stats_off = _postprocess_masks(screen, p1, p2, lat, cfg_off)
+    assert stats_off["hud_buttons_clamped"] == 0
+    assert stats_off["false_holes_closed"] == 0
+    assert np.all(nd_off[m["btn_mask"] & m["nd_bounds"]] == MASK_POS)
+    assert np.all(wall_off[m["btn_mask"] & m["nd_bounds"]] == MASK_POS)
+    assert np.all(nd_off[m["large_courtyard"]] == MASK_NEG)
+    assert nd_off[uy, ux] == MASK_IGNORE
+
+    screen_no_red = screen.copy()
+    screen_no_red[m["red_ring"]] = (90, 90, 90)
+    nd_no_red, _, stats_no_red = _postprocess_masks(screen_no_red, p1, p2, lat, cfg_on)
+    assert stats_no_red["false_holes_closed"] == 0
+    assert stats_no_red["ambiguous_holes_ignored"] == 0
+    assert np.all(nd_no_red[m["large_courtyard"]] == MASK_NEG)
+    assert nd_no_red[uy, ux] == MASK_IGNORE

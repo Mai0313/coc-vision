@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 from dataclasses import dataclass
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SCREEN_W = 1600
 SCREEN_H = 900
@@ -20,10 +24,19 @@ MASK_POS = 255
 FIELD_CHANNELS: tuple[str, str, str] = ("playable", "no_deploy", "wall")
 
 _HUD_Y_MIN = 727
-_UI_PANELS: tuple[tuple[int, int, int, int], ...] = (
+HUD_BUTTON_BOXES: dict[str, tuple[int, int, int, int]] = {
+    "end_battle": (21, 638, 208, 704),
+    "boost_army": (224, 638, 474, 704),
+    "boost_hero": (496, 638, 747, 704),
+    "next_btn": (1327, 580, 1589, 702),
+}
+_TOP_UI_PANELS: tuple[tuple[int, int, int, int], ...] = (
     (0, 0, 480, 260),
     (1230, 0, 1600, 220),
     (680, 0, 920, 110),
+)
+_UI_PANELS: tuple[tuple[int, int, int, int], ...] = (
+    *_TOP_UI_PANELS,
     (0, 620, 760, 712),
     (1320, 570, 1600, 712),
 )
@@ -493,7 +506,11 @@ def _box_mean(arr: np.ndarray, radius: int) -> np.ndarray:
     return out
 
 
-def _detect_red_stroke(screen_rgb: np.ndarray) -> np.ndarray:
+def _detect_red_stroke(
+    screen_rgb: np.ndarray,
+    ui_panels: Sequence[tuple[int, int, int, int]] = _UI_PANELS,
+    hud_mask_screen: np.ndarray | None = None,
+) -> np.ndarray:
     """Detect thin CoC red deployment-line pixels, excluding UI panels and solid red roofs."""
     hs, ws = screen_rgb.shape[:2]
     rgb = screen_rgb.astype(np.float32, copy=False)
@@ -508,12 +525,14 @@ def _detect_red_stroke(screen_rgb: np.ndarray) -> np.ndarray:
 
     hud_row = round(_HUD_Y_MIN * hs / SCREEN_H)
     red_mask[hud_row:, :] = False
-    for x0, y0, x1, y1 in _UI_PANELS:
+    for x0, y0, x1, y1 in ui_panels:
         sx0 = round(x0 * ws / SCREEN_W)
         sx1 = round(x1 * ws / SCREEN_W)
         sy0 = round(y0 * hs / SCREEN_H)
         sy1 = round(y1 * hs / SCREEN_H)
         red_mask[sy0:sy1, sx0:sx1] = False
+    if hud_mask_screen is not None:
+        red_mask[hud_mask_screen] = False
     return red_mask
 
 
@@ -590,3 +609,300 @@ def red_line_boundary_metrics(
         "boundary_hit_rate": float(np.mean(min_dists <= 6.0)),
         "mean_dist_px": float(np.mean(min_dists)),
     }
+
+
+def _resize_to_screen(arr: np.ndarray) -> np.ndarray:
+    """Resize a 2D mask or 3D image array to ``(SCREEN_H, SCREEN_W)`` via nearest-neighbor."""
+    h, w = arr.shape[:2]
+    if (h, w) == (SCREEN_H, SCREEN_W):
+        return arr
+    yi = (np.arange(SCREEN_H) * h) // SCREEN_H
+    xi = (np.arange(SCREEN_W) * w) // SCREEN_W
+    return arr[np.ix_(yi, xi)]
+
+
+def detect_hud_buttons(screen_rgb: np.ndarray) -> dict[str, bool]:
+    """Detect visible bottom HUD pill buttons on a Clash of Clans battle/scout screen.
+
+    Args:
+        screen_rgb: Input RGB image ``(H, W, 3)`` uint8. Resized to ``1600x900`` if needed.
+
+    Returns:
+        Mapping from each key in ``HUD_BUTTON_BOXES`` to whether that button is visible.
+    """
+    rgb = _resize_to_screen(screen_rgb)
+
+    out: dict[str, bool] = {}
+    for name, (x0, y0, x1, y1) in HUD_BUTTON_BOXES.items():
+        patch = rgb[y0:y1, x0:x1]
+        top_b = float((patch[:8, 20:-20].max(axis=-1) < 70).any(axis=0).mean())
+        bot_b = float((patch[-8:, 20:-20].max(axis=-1) < 70).any(axis=0).mean())
+        if name == "next_btn":
+            has_border = max(top_b, bot_b) >= 0.85
+            inner = patch[10:-10, 14:-14].astype(np.int16, copy=False)
+            r, g, b = inner[..., 0], inner[..., 1], inner[..., 2]
+            chroma = float(((r > 190) & (g > 80) & (b < 110) & ((r - b) > 110)).mean())
+        elif name == "end_battle":
+            has_border = 0.5 * (top_b + bot_b) >= 0.80
+            inner = patch[8:-8, 12:-12].astype(np.int16, copy=False)
+            r, g, b = inner[..., 0], inner[..., 1], inner[..., 2]
+            chroma = float(((r > 150) & ((r - g) > 80) & ((r - b) > 80)).mean())
+        else:
+            has_border = 0.5 * (top_b + bot_b) >= 0.80
+            inner = patch[10:-10, 12:-12].astype(np.int16, copy=False)
+            r, g, b = inner[..., 0], inner[..., 1], inner[..., 2]
+            chroma = float(((b > 180) & ((b - g) > 35) & ((b - r) > 20) & (r > 90)).mean())
+        out[name] = has_border and chroma >= 0.50
+    return out
+
+
+def render_hud_button_mask(active_buttons: dict[str, bool], out_hw: tuple[int, int]) -> np.ndarray:
+    """Rasterize active ``1600x900`` HUD button boxes into a boolean mask of shape ``out_hw``."""
+    out_h, out_w = out_hw
+    mask = np.zeros((out_h, out_w), dtype=bool)
+    for name, (x0, y0, x1, y1) in HUD_BUTTON_BOXES.items():
+        if not active_buttons.get(name, False):
+            continue
+        mx0 = max(0, math.floor(x0 * out_w / SCREEN_W))
+        mx1 = min(out_w, math.ceil(x1 * out_w / SCREEN_W))
+        my0 = max(0, math.floor(y0 * out_h / SCREEN_H))
+        my1 = min(out_h, math.ceil(y1 * out_h / SCREEN_H))
+        mask[my0:my1, mx0:mx1] = True
+    return mask
+
+
+def _shift_bool(arr: np.ndarray, dy: int, dx: int) -> np.ndarray:
+    """Shift a 2D boolean array by ``(dy, dx)`` with False padding."""
+    h, w = arr.shape
+    out = np.zeros_like(arr, dtype=bool)
+    y0s, y1s = max(0, -dy), min(h, h - dy)
+    x0s, x1s = max(0, -dx), min(w, w - dx)
+    y0d, y1d = max(0, dy), min(h, h + dy)
+    x0d, x1d = max(0, dx), min(w, w + dx)
+    if y1s > y0s and x1s > x0s:
+        out[y0d:y1d, x0d:x1d] = arr[y0s:y1s, x0s:x1s]
+    return out
+
+
+def filter_iso_red_stroke(red_mask: np.ndarray) -> np.ndarray:
+    """Keep red stroke pixels supported along CoC isometric slopes ``+-0.75``."""
+    bmask = red_mask.astype(bool, copy=False)
+    d = _dilate_3x3(bmask)
+
+    p1 = _shift_bool(d, 3, 4)
+    p2 = _shift_bool(d, 6, 8)
+    m1 = _shift_bool(d, -3, -4)
+    m2 = _shift_bool(d, -6, -8)
+    iso_pos = (p1 & m1) | (p1 & p2) | (m1 & m2)
+
+    q1 = _shift_bool(d, -3, 4)
+    q2 = _shift_bool(d, -6, 8)
+    n1 = _shift_bool(d, 3, -4)
+    n2 = _shift_bool(d, 6, -8)
+    iso_neg = (q1 & n1) | (q1 & q2) | (n1 & n2)
+    return bmask & (iso_pos | iso_neg)
+
+
+def _label_4conn(mask: np.ndarray) -> tuple[np.ndarray, int]:
+    """Label 4-connected foreground components in a 2D boolean mask."""
+    bmask = mask.astype(bool, copy=False)
+    h, w = bmask.shape
+    out = np.zeros((h, w), dtype=np.int32)
+    start_r, start_c, end_c = _extract_runs(bmask)
+    if len(start_r) == 0:
+        return out, 0
+    roots = _merge_adjacent_runs(start_r, start_c, end_c, h)
+    root_to_id: dict[int, int] = {}
+    nxt = 1
+    for k, root in enumerate(roots):
+        cid = root_to_id.get(root)
+        if cid is None:
+            cid = nxt
+            root_to_id[root] = cid
+            nxt += 1
+        out[int(start_r[k]), int(start_c[k]) : int(end_c[k])] = cid
+    return out, nxt - 1
+
+
+def _erode_4(mask: np.ndarray) -> np.ndarray:
+    """Erode a 2D boolean mask with a 4-connected cross kernel."""
+    p = np.pad(mask, 1, mode="constant", constant_values=False)
+    return p[1:-1, 1:-1] & p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:]
+
+
+def _dilate_square(mask: np.ndarray, radius: int) -> np.ndarray:
+    """Dilate a 2D boolean mask by a ``(2*radius + 1)`` square via cumsum."""
+    if radius <= 0:
+        return mask.astype(bool, copy=True)
+    arr = mask.astype(np.int32)
+    k = 2 * radius + 1
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (radius + 1, radius)
+        cs = np.cumsum(np.pad(arr, pad, mode="constant", constant_values=0), axis=axis)
+        n = arr.shape[axis]
+        lo = np.arange(n)
+        hi = lo + k
+        sub = (cs[hi, :] - cs[lo, :]) if axis == 0 else (cs[:, hi] - cs[:, lo])
+        arr = (sub > 0).astype(np.int32)
+    return arr.astype(bool)
+
+
+def _classify_single_hole(
+    comp_s: np.ndarray,
+    r_iso: np.ndarray,
+    cx_local: float,
+    cy_local: float,
+    max_false_hole_area: int = 2500,
+) -> str:
+    """Classify one enclosed hole crop into ``real``, ``ambiguous``, or ``false``."""
+    area_s = int(comp_s.sum())
+    perim_s = comp_s & (~_erode_4(comp_s))
+    perim_cnt = max(1, int(perim_s.sum()))
+
+    band5 = _dilate_square(perim_s, 5)
+    iso_dil5 = _dilate_square(r_iso, 5)
+    iso_hits5 = int((band5 & r_iso).sum())
+    iso_frac5 = float((perim_s & iso_dil5).sum()) / perim_cnt
+    iso_dens5 = float(iso_hits5) / perim_cnt
+
+    py, px = np.nonzero(perim_s)
+    hits_p = iso_dil5[py, px]
+    q_fracs: list[float] = []
+    for qmask in (
+        (py <= cy_local) & (px <= cx_local),
+        (py <= cy_local) & (px > cx_local),
+        (py > cy_local) & (px <= cx_local),
+        (py > cy_local) & (px > cx_local),
+    ):
+        if np.any(qmask):
+            q_fracs.append(float(hits_p[qmask].mean()))
+    min_quad_frac = min(q_fracs) if q_fracs else 0.0
+
+    if area_s >= 100 and iso_frac5 >= 0.75 and iso_dens5 >= 0.45 and min_quad_frac >= 0.45:
+        return "real"
+    is_ambig = (
+        area_s > max_false_hole_area
+        or (iso_frac5 >= 0.55 and iso_dens5 >= 0.25)
+        or (iso_frac5 >= 0.75 and area_s >= 100)
+        or (area_s >= 1500 and iso_frac5 >= 0.35 and iso_dens5 >= 0.15)
+    )
+    return "ambiguous" if is_ambig else "false"
+
+
+def _top_ui_blind_mask() -> np.ndarray:
+    """Build a ``(SCREEN_H, SCREEN_W)`` mask of static top UI panels where red is blanked."""
+    blind = np.zeros((SCREEN_H, SCREEN_W), dtype=bool)
+    for x0, y0, x1, y1 in _TOP_UI_PANELS:
+        blind[y0:y1, x0:x1] = True
+    return blind
+
+
+def _has_boundary_red_support(nd_bin: np.ndarray, red_iso: np.ndarray, min_px: int) -> bool:
+    """Return whether ``red_iso`` has at least ``min_px`` hits near the ``nd_bin`` edge."""
+    if min_px <= 0:
+        return True
+    nd_bnd = nd_bin & (~_erode_4(nd_bin))
+    bnd_s = _dilate_square(_resize_to_screen(nd_bnd), 5)
+    return int((red_iso & bnd_s).sum()) >= min_px
+
+
+def classify_no_deploy_holes(  # noqa: PLR0913, PLR0917
+    screen_rgb: np.ndarray,
+    no_deploy_mask: np.ndarray,
+    no_deploy_bounds: np.ndarray,
+    hud_mask: np.ndarray | None = None,
+    max_false_hole_area: int = 2500,
+    min_boundary_red_px: int = 0,
+) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
+    """Classify enclosed interior ``~no_deploy_mask`` holes against isometric red lines.
+
+    Args:
+        screen_rgb: Input RGB screen image ``(H_scr, W_scr, 3)`` uint8.
+        no_deploy_mask: Boolean ``no_deploy`` mask ``(Hm, Wm)``.
+        no_deploy_bounds: Boolean region ``(Hm, Wm)`` bounding valid interior holes.
+        hud_mask: Optional boolean HUD mask ``(Hm, Wm)`` excluded from interior holes.
+        max_false_hole_area: Maximum screen-pixel area for a ``false`` hole; larger
+            enclosed gaps that are not ``real`` are marked ``ambiguous`` instead.
+        min_boundary_red_px: Minimum isometric red pixels near the outer ``no_deploy``
+            boundary required before closing false holes; ``0`` disables the check.
+
+    Returns:
+        Tuple ``(false_hole_mask, ambiguous_hole_mask, stats)`` with boolean ``(Hm, Wm)``
+        masks and integer summary counts/pixel totals.
+    """
+    hm, wm = no_deploy_mask.shape
+    screen = _resize_to_screen(screen_rgb)
+    bounds = no_deploy_bounds.astype(bool, copy=False)
+    hud_b = (
+        hud_mask.astype(bool, copy=False)
+        if hud_mask is not None
+        else np.zeros((hm, wm), dtype=bool)
+    )
+
+    nd_bin = no_deploy_mask.astype(bool, copy=False) & bounds & (~hud_b)
+    outside = (~bounds) | hud_b
+    labeled, n_comp = _label_4conn(~nd_bin)
+
+    border = np.zeros((hm, wm), dtype=bool)
+    border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+    ext_labels = set(np.unique(labeled[outside | border]).tolist())
+    ext_labels.discard(0)
+
+    hud_s = _resize_to_screen(hud_b) if hud_mask is not None else None
+    red_iso = filter_iso_red_stroke(
+        _detect_red_stroke(screen, ui_panels=_TOP_UI_PANELS, hud_mask_screen=hud_s)
+    )
+    false_mask = np.zeros((hm, wm), dtype=bool)
+    ambig_mask = np.zeros((hm, wm), dtype=bool)
+    stats: dict[str, int] = {
+        "real_holes": 0,
+        "false_holes": 0,
+        "ambiguous_holes": 0,
+        "real_hole_px": 0,
+        "false_hole_px": 0,
+        "ambiguous_hole_px": 0,
+    }
+
+    if not _has_boundary_red_support(nd_bin, red_iso, min_boundary_red_px):
+        return false_mask, ambig_mask, stats
+
+    blind_s = _top_ui_blind_mask()
+
+    pad_s = 12
+    for lbl in range(1, n_comp + 1):
+        if lbl in ext_labels:
+            continue
+        comp = labeled == lbl
+        ys_m, xs_m = np.nonzero(comp)
+        area_m = len(ys_m)
+
+        sy0 = max(0, math.floor(int(ys_m.min()) * SCREEN_H / hm) - pad_s)
+        sy1 = min(SCREEN_H, math.ceil((int(ys_m.max()) + 1) * SCREEN_H / hm) + pad_s)
+        sx0 = max(0, math.floor(int(xs_m.min()) * SCREEN_W / wm) - pad_s)
+        sx1 = min(SCREEN_W, math.ceil((int(xs_m.max()) + 1) * SCREEN_W / wm) + pad_s)
+
+        gy = np.clip(((np.arange(sy0, sy1) + 0.5) * (hm / SCREEN_H)).astype(int), 0, hm - 1)
+        gx = np.clip(((np.arange(sx0, sx1) + 0.5) * (wm / SCREEN_W)).astype(int), 0, wm - 1)
+        comp_s = comp[np.ix_(gy, gx)]
+        cy_local = float((ys_m.mean() + 0.5) * SCREEN_H / hm) - sy0
+        cx_local = float((xs_m.mean() + 0.5) * SCREEN_W / wm) - sx0
+
+        kind = _classify_single_hole(
+            comp_s, red_iso[sy0:sy1, sx0:sx1], cx_local, cy_local, max_false_hole_area
+        )
+        if kind == "false" and (_dilate_square(comp_s, 5) & blind_s[sy0:sy1, sx0:sx1]).any():
+            kind = "ambiguous"
+        if kind == "real":
+            stats["real_holes"] += 1
+            stats["real_hole_px"] += area_m
+        elif kind == "ambiguous":
+            ambig_mask |= comp
+            stats["ambiguous_holes"] += 1
+            stats["ambiguous_hole_px"] += area_m
+        else:
+            false_mask |= comp
+            stats["false_holes"] += 1
+            stats["false_hole_px"] += area_m
+
+    return false_mask, ambig_mask, stats
