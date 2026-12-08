@@ -1,0 +1,13 @@
+# @package data
+
+synth_train_dirs:
+  - ${paths.coc_data_dir}/synthetic/20261208_field_v3_15k
+real_train_dirs:
+  - ${paths.coc_data_dir}/labels/20261208_field_pseudo_v3/train.txt
+val_sources:
+  - ${paths.coc_data_dir}/synthetic/20261208_field_v3_eval300
+  - ${paths.coc_data_dir}/labels/20261208_field_pseudo_v3/val.txt
+test_sources:
+  - ${paths.coc_data_dir}/eval/field
+predict_sources: []
+real_share: 0.45
