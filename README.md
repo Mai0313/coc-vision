@@ -347,26 +347,26 @@ A standalone home-village dense segmentation pipeline (`FieldNet` + `FieldLitMod
     uv run --no-sync prepare_field_labels
     ```
 
-- **Draw synthetic field data** (with randomized compartments, red-line ON/OFF zones, scenery diversity, and bottom HUD masking):
+- **Draw synthetic field data** (with randomized compartments, red-line ON/OFF zones, dark slate/underwater lawn diversity, and conditional HUD button masking):
 
     ```bash
-    uv run --no-sync synthesize_field name=20261207_field_v1_15k count=15000
+    uv run --no-sync synthesize_field name=20261208_field_v3_15k count=15000
     ```
 
-- **Pseudo-label real day screens** using 2x horizontal-flip TTA and geometric clamping (`no_deploy` outside `[2, 48]` / `y >= 727` and `wall` outside `[3, 47]` / `y >= 727` forced to `0`):
+- **Pseudo-label real day screens** using 2x horizontal-flip TTA, geometric clamping (`no_deploy` outside `[2, 48]` / `y >= 727` and `wall` outside `[3, 47]` / `y >= 727` forced to `0`), active HUD button clamping (`clamp_hud_buttons=true`), and isometric red-line false-hole closing (`close_false_holes=true`):
 
     ```bash
-    uv run --no-sync pseudo_label_field experiment=field_v1 ckpt_path=/path/to/checkpoint.ckpt name=20261207_field_pseudo_v2
+    uv run --no-sync pseudo_label_field experiment=field_v2 ckpt_path=/path/to/checkpoint.ckpt name=20261208_field_pseudo_v3
     ```
 
-- **Train, evaluate, predict, and export** (`field_v2` flagship `mobilenetv4_conv_medium` and `field_v2_lite` high-FPS `mobilenetv4_conv_small`):
+- **Train, evaluate, predict, and export** (`field_v3` flagship `mobilenetv4_conv_medium` and `field_v3_lite` high-FPS `mobilenetv4_conv_small`):
 
     ```bash
-    uv run --no-sync train experiment=field_v2
-    uv run --no-sync train experiment=field_v2_lite
-    uv run --no-sync evaluate experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-    uv run --no-sync predict experiment=field_v2 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-    uv run --no-sync export experiment=field_v2 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
+    uv run --no-sync train experiment=field_v3
+    uv run --no-sync train experiment=field_v3_lite
+    uv run --no-sync evaluate experiment=field_v3 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync predict experiment=field_v3 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+    uv run --no-sync export experiment=field_v3 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
     ```
 
 ## Training
