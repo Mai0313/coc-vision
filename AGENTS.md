@@ -1,8 +1,8 @@
 # AGENTS.md
 
-CoC Vision trains Clash of Clans vision models (a detector of unit pictures on any screen and of home village buildings) with PyTorch Lightning + Hydra and exports them to ONNX for `Mai0313/ai_coc`, which loads them with onnxruntime. The repository started from `Mai0313/lightning-hydra-template`; the MNIST example stays as the template's own end-to-end check, so keep every template capability (loggers, trainers, the Optuna search, predict and ONNX export) working.
+CoC Vision trains Clash of Clans ML models (unit/building detectors, field segmentation, and future attack or policy models) with PyTorch Lightning + Hydra and exports them to ONNX for `Mai0313/ai_coc`, which loads them with onnxruntime. The repository started from `Mai0313/lightning-hydra-template`; the MNIST example stays as the template's own end-to-end check, so keep every template capability (loggers, trainers, the Optuna search, predict and ONNX export) working.
 
-Read `.agents/skills/experiments/SKILL.md` before adding or changing anything under `configs/` or planning, running or recording a new detector generation or ablation. Keep `.claude/skills` as a symlink to `.agents/skills` (do not replace it with a regular file; on Windows set `git config core.symlinks true`).
+Read `.agents/skills/experiments/SKILL.md` before adding or changing anything under `configs/` or planning, running or recording a new detector generation or ablation. Keep `.claude/skills` as a symlink to `.agents/skills` (do not replace it with a regular file; on Windows set `git config core.symlinks true`). Once a new model generation is merged and the user confirms it is ready for deployment, file a handoff issue in `Mai0313/ai_coc` with the archived export paths, ONNX I/O contract and sidecar schema, verified accuracy/latency, and scope boundaries so a downstream agent can integrate it cold.
 
 ## Game data stays out of git
 
