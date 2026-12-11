@@ -15,7 +15,7 @@ default_stages:
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         types_or: [ python, pyi, jupyter ]
@@ -138,7 +138,7 @@ repos:
       - id: gitleaks
 
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.13
+    rev: 0.13.14
     hooks:
       # uv-sync is intentionally omitted: running it on post-checkout/post-merge
       # would overwrite a GPU developer's `--extra cu132` venv with PyPI CPU wheels.
