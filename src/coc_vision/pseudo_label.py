@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
-import hashlib
 from pathlib import Path
 
 from PIL import Image
@@ -16,7 +15,7 @@ import numpy as np
 import torch
 
 from coc_vision.utils import RankedLogger, setup_project_root
-from coc_vision.data.components.eval_guard import refuse_eval
+from coc_vision.data.components.eval_guard import refuse_eval, exam_screens
 from coc_vision.data.components.screen_synth import BAND_TOP
 from coc_vision.data.components.unit_icon_datasets import to_tensor
 
@@ -35,32 +34,6 @@ _CARD_MIN_CENTRE = 0.5
 _EDGE_MARGIN = 8.0
 
 log = RankedLogger(__name__, rank_zero_only=True)
-
-
-def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def exam_screens(paths: Sequence[Path], eval_dir: Path) -> list[Path]:
-    """Return the screens among `paths` that are also under `eval_dir`, by file name or by content.
-
-    Args:
-        paths: The screens to check.
-        eval_dir: The folder holding the test set.
-
-    Returns:
-        The screens found among the test screens.
-    """
-    exams = [p for p in eval_dir.rglob("*") if p.is_file()]
-    names = {p.name for p in exams}
-    # Only files of the same size can hold the same bytes, so only those are read.
-    sizes = {p.stat().st_size for p in paths} & {p.stat().st_size for p in exams}
-    digests = {_digest(p) for p in exams if p.stat().st_size in sizes}
-    return [
-        p
-        for p in paths
-        if p.name in names or (p.stat().st_size in sizes and _digest(p) in digests)
-    ]
 
 
 def _inside(x: float, y: float, regions: Sequence[Sequence[float]]) -> bool:

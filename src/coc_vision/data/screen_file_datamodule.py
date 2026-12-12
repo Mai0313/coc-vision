@@ -98,7 +98,6 @@ class ScreenFileDataModule(UnitIconDataModule):
         self.real_share = real_share
         self.real_zoom = real_zoom
         self.gpu_augment = bool(gpu_augment)
-        self.eval_dir = Path(eval_dir) if eval_dir else None
         refuse_eval(eval_dir, [*self.synthetic_dirs, *self.val_lists, *self.train_lists])
         self._sampler: MixedBatches | None = None
 

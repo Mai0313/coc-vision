@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from coc_vision.data.components.eval_guard import refuse_eval
+from coc_vision.data.components.eval_guard import refuse_eval, refuse_night_exams
 from coc_vision.models.components.field_geometry import decode_field_mask
 from coc_vision.data.components.unit_icon_datasets import to_tensor
 
@@ -130,6 +130,7 @@ class FieldDataset(Dataset[FieldSample]):
             self.mask_paths.append(mask_path)
             self.lattices.append(_parse_lattice(rec.get("lattice")))
 
+        refuse_night_exams(eval_dir, self.image_paths)
         refuse_eval(
             eval_dir,
             [
