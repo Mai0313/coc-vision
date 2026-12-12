@@ -11,7 +11,7 @@ from torch.utils.data import Dataset, DataLoader, ConcatDataset
 
 from coc_vision.data.components.synth import SynthConfig
 from coc_vision.data.components.units import Unit, load_units
-from coc_vision.data.components.eval_guard import refuse_eval
+from coc_vision.data.components.eval_guard import refuse_eval, refuse_night_exams
 from coc_vision.data.components.screen_synth import SCREEN_H, SCREEN_W, ScreenConfig
 from coc_vision.data.components.village_synth import (
     Bubble,
@@ -135,6 +135,7 @@ class UnitIconDataModule(LightningDataModule):
         self.buildings_dir = Path(buildings_dir) if buildings_dir else None
         self.building_exams_dir = Path(building_exams_dir) if building_exams_dir else None
         self.hud_dirs = [Path(d) for d in hud_dirs]
+        self.eval_dir = Path(eval_dir) if eval_dir else None
         self.editor_ground = editor_ground
         self.bubbles_dir = Path(bubbles_dir) if bubbles_dir else None
         refuse_eval(
@@ -208,6 +209,7 @@ class UnitIconDataModule(LightningDataModule):
             for p in sorted(folder.glob("*.png")) if folder.is_dir() else []:
                 if p.stem not in exams and p.stem not in night:
                     frames.setdefault(p.stem, p)
+        refuse_night_exams(self.eval_dir, frames.values())
         return list(frames.values())
 
     def hud_frames(self) -> list[Path]:
@@ -242,6 +244,7 @@ class UnitIconDataModule(LightningDataModule):
         backgrounds: list[Path] = []
         if self.backgrounds_dir is not None and self.backgrounds_dir.is_dir():
             backgrounds = sorted(self.backgrounds_dir.glob("*.png"))[: self.max_backgrounds]
+            refuse_night_exams(self.eval_dir, backgrounds)
         return SyntheticScreens(
             self.units,
             self.icons_dir,

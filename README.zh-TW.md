@@ -149,6 +149,23 @@ eval/menus/
 
 與 `eval/menus/` 相同的格式，用於不同村莊的真實主村莊戰鬥或偵查畫面，每棟建築都框起來。`unit` 放建築在建築 manifest 裡的 `class_id`（如 `Cannon_13`），或 null 表示被遮得太多、不對偵測器計分的建築；`screen` 是 `village`，`style` 是佔地大小（`2x2`、`3x3` 或 `4x4`）。框涵蓋建築圖片露出的部分，被 HUD 或卡片列遮住處會被裁掉。城牆、陷阱、障礙物與裝飾不框。
 
+### `eval/night/`
+
+```text
+data/coc/raw/night/20261212/openings.tsv    file (relative to data/coc), stage (1 or 2), sha256
+data/coc/raw/screens/<batch>/worlds.tsv    <stem>    night
+```
+
+```bash
+uv run --no-sync python -m scripts.prepare_night_split
+```
+
+```text
+data/coc/labels/20261212_night_split/train.txt    272 + 255
+data/coc/labels/20261212_night_split/val.txt       26 + 24
+data/coc/eval/night/frames/                       56 + 48
+```
+
 ### `synthetic/<YYYYMMDD>_<名稱>_<數量>/`
 
 ```text

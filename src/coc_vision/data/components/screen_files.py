@@ -13,7 +13,7 @@ from torch.utils.data import Dataset, Sampler
 from torchvision.transforms import v2
 
 from coc_vision.data.components.synth import degrade
-from coc_vision.data.components.eval_guard import refuse_eval
+from coc_vision.data.components.eval_guard import refuse_eval, refuse_night_exams
 from coc_vision.data.components.unit_icon_datasets import WORLDS, _target, to_tensor
 
 if TYPE_CHECKING:
@@ -115,6 +115,7 @@ class ScreenFiles(Dataset["Sample"]):
                 self._styles.append([b["style"] for b in raw_boxes])
             cursor = end
         refuse_eval(eval_dir, folders)
+        refuse_night_exams(eval_dir, (self.root / p for p in self._files))
         self._augment_enabled = torch.tensor(bool(augment), dtype=torch.bool).share_memory_()
         self._rng: np.random.Generator | None = None
         self._jitter = v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.25)

@@ -149,6 +149,23 @@ eval/menus/
 
 The same layout as `eval/menus/`, for real home village battle or scout screens of different villages with every building boxed. `unit` holds the building's `class_id` from the buildings manifest (such as `Cannon_13`), or null for a building too hidden to charge a detector for; `screen` is `village` and `style` the footprint (`2x2`, `3x3` or `4x4`). A box spans what shows of the building's picture, clipped where the HUD or the card row covers it. Walls, traps, obstacles and decorations are not boxed.
 
+### `eval/night/`
+
+```text
+data/coc/raw/night/20261212/openings.tsv    file (relative to data/coc), stage (1 or 2), sha256
+data/coc/raw/screens/<batch>/worlds.tsv    <stem>    night
+```
+
+```bash
+uv run --no-sync python -m scripts.prepare_night_split
+```
+
+```text
+data/coc/labels/20261212_night_split/train.txt    272 + 255
+data/coc/labels/20261212_night_split/val.txt       26 + 24
+data/coc/eval/night/frames/                       56 + 48
+```
+
 ### `synthetic/<YYYYMMDD>_<name>_<count>/`
 
 ```text
