@@ -20,6 +20,8 @@ from coc_vision.data.components.village_synth import (
     VillageRenderer,
     chance,
     tile_corner,
+    night_camera,
+    night_ground_centre,
     composite_rgba,
 )
 from coc_vision.models.components.field_geometry import (
@@ -420,18 +422,13 @@ class FieldRenderer:
         cfg = self.config
         night = cfg.world == "night"
         if night:
-            # Both stages have two zoom bands. Close stage-two openings often lose the right edge.
-            close = chance(rng, 0.2)
-            t = float(rng.uniform(42, 46) if close else rng.uniform(30.5, 34))
-            x = rng.uniform(1110, 1200) if close and chance(rng, 0.45) else rng.uniform(685, 915)
-            centre = (float(x), float(rng.uniform(320, 555)))
+            t, centre = night_camera(rng)
         else:
             t = float(rng.uniform(*cfg.tile_px))
             centre = (float(rng.uniform(*cfg.centre_x)), float(rng.uniform(*cfg.centre_y)))
         lattice = FieldLattice.from_center(centre[0], centre[1], t * MAP_SLOPE)
 
-        # Both night backdrops put the inner diamond 26 source pixels below the anchor at 56 px/tile.
-        ground_centre = (centre[0], centre[1] - t * 26 / 56) if night else centre
+        ground_centre = night_ground_centre(centre, t) if night else centre
         screen = self.village.render_ground(rng, t, ground_centre, world=cfg.world)
         if night:
             buildings, walls, clutter = self.village.night_layout(rng, float(rng.random()))

@@ -100,6 +100,8 @@ class ScreenRenderer:
     ) -> None:
         self.units = {w: [u for u in units if u.world == w] for w in ("day", "night")}
         self.p_night = len(self.units["night"]) / max(1, len(units))
+        if village is not None and village.label_night:
+            self.p_night = sum(b.world == "night" for b in village.classes) / len(village.classes)
         self.icons = icons
         self.cards = cards
         self.backgrounds = list(backgrounds)
