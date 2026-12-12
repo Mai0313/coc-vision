@@ -1,4 +1,4 @@
-"""Generate synthetic home village field segmentation datasets."""
+"""Generate synthetic village field segmentation datasets."""
 
 from __future__ import annotations
 
@@ -30,12 +30,13 @@ from coc_vision.data.components.field_synth import (
     render_preview_sheet,
 )
 from coc_vision.data.components.village_synth import (
+    VillageConfig,
     VillageRenderer,
     build_hud,
     load_bubbles,
     load_buildings,
 )
-from coc_vision.models.components.field_geometry import FIELD_CHANNELS
+from coc_vision.models.components.field_geometry import FIELD_CHANNELS, NIGHT_FIELD_CHANNELS
 
 if TYPE_CHECKING:
     from omegaconf import DictConfig
@@ -87,7 +88,9 @@ def _draw_one(job: tuple[int, str, str, tuple[int, int], int]) -> dict[str, Any]
         "id": rec_id,
         "image": f"frames/{img_name}",
         "mask": mask_name,
-        "lattice": {
+        "lattice": None
+        if _renderer.config.world == "night"
+        else {
             "period": round(sample.lattice.period, 4),
             "u0": round(sample.lattice.u0, 4),
             "v0": round(sample.lattice.v0, 4),
@@ -160,16 +163,16 @@ def _collect_hud_frames(
 
 
 def _build_battle_cards(
-    icons_dir: Path | None, seed: int, max_cards: int = 80
+    icons_dir: Path | None, seed: int, max_cards: int = 80, world: str = "day"
 ) -> list[Image.Image]:
     """Pre-render transparent battle card sprites from ``icons_dir`` if available."""
     if icons_dir is None or not (icons_dir / "manifest.json").is_file():
         return []
-    day_units = [u for u in load_units(icons_dir) if u.world == "day" and u.icons]
-    if not day_units:
+    units = [u for u in load_units(icons_dir) if u.world == world and u.icons]
+    if not units:
         return []
     loaded: dict[str, Image.Image] = {}
-    for u in day_units:
+    for u in units:
         for fname in u.icons:
             p = icons_dir / fname
             if fname not in loaded and p.is_file():
@@ -184,7 +187,7 @@ def _build_battle_cards(
     rng = default_rng(SeedSequence([seed, 99991]))
     cards: list[Image.Image] = []
     for _ in range(max_cards):
-        u = day_units[int(rng.integers(len(day_units)))]
+        u = units[int(rng.integers(len(units)))]
         icon = loaded.get(u.icons[int(rng.integers(len(u.icons)))])
         if icon is not None:
             cards.append(
@@ -201,6 +204,8 @@ def _prepare_set_and_hud(
     if set_path.is_file():
         old = json.loads(set_path.read_text(encoding="utf-8"))
         changed = [k for k in _FIXED if old.get(k) != record[k]]
+        if old.get("world", "day") != record.get("world", "day"):
+            changed.append("world")
         if changed:
             msg = f"{out} holds a set drawn with other {', '.join(changed)}."
             raise ValueError(msg)
@@ -289,11 +294,14 @@ def synthesize_field(cfg: DictConfig) -> Path:
     frames_dir.mkdir(parents=True, exist_ok=True)
     masks_dir.mkdir(parents=True, exist_ok=True)
 
+    world = str(cfg.get("world", "day"))
+    if world not in {"day", "night"}:
+        raise ValueError(f"Unknown world: {world}")
     buildings_dir = Path(cfg.buildings_dir)
     icons_dir = Path(cfg.icons_dir) if cfg.get("icons_dir") else None
     bubbles_dir = Path(cfg.bubbles_dir) if cfg.get("bubbles_dir") else None
     editor_path = Path(cfg.editor_ground) if cfg.get("editor_ground") else None
-    hud_dirs = [Path(p) for p in cfg.get("hud_dirs", [])]
+    hud_dirs = [Path(p) for p in cfg.get("hud_dirs", [])] if world == "day" else []
     eval_dir = Path(cfg.eval_dir) if cfg.get("eval_dir") else None
     refuse_eval(eval_dir, [out, buildings_dir, icons_dir, bubbles_dir, editor_path, *hud_dirs])
 
@@ -305,6 +313,7 @@ def synthesize_field(cfg: DictConfig) -> Path:
     workers = int(cfg.workers)
 
     record: dict[str, Any] = {
+        "world": world,
         "count": count,
         "seed": seed,
         "image_size": list(image_size),
@@ -316,17 +325,28 @@ def synthesize_field(cfg: DictConfig) -> Path:
     classes = load_buildings(buildings_dir)
     bubbles = load_bubbles(bubbles_dir) if bubbles_dir and bubbles_dir.is_dir() else ()
     editor_ground = (
-        Image.open(editor_path).convert("RGBA") if editor_path and editor_path.is_file() else None
+        Image.open(editor_path).convert("RGBA")
+        if world == "day" and editor_path and editor_path.is_file()
+        else None
     )
     village = VillageRenderer(
         buildings_dir,
         classes,
         editor_ground=editor_ground,
+        config=VillageConfig(wall_runs=(4, 16), ground_jitter=0.12, p_obstacle_outside=0)
+        if world == "night"
+        else None,
         bubbles=bubbles,
         bubbles_dir=bubbles_dir,
     )
-    synth_cfg = FieldSynthConfig(mask_size=mask_size)
-    battle_cards = _build_battle_cards(icons_dir, seed)
+    if world == "night" and not (
+        village.night_grounds and village.night_types and village.night_walls
+    ):
+        raise ValueError(
+            "Builder base field synthesis requires night ground, buildings and walls."
+        )
+    synth_cfg = FieldSynthConfig(mask_size=mask_size, world=world)
+    battle_cards = _build_battle_cards(icons_dir, seed, world=world)
     renderer = FieldRenderer(village=village, config=synth_cfg, hud=hud, battle_cards=battle_cards)
 
     done = _load_done(out, count)
@@ -337,7 +357,7 @@ def synthesize_field(cfg: DictConfig) -> Path:
 
     labels_payload = {
         "version": 1,
-        "channels": list(FIELD_CHANNELS),
+        "channels": list(NIGHT_FIELD_CHANNELS if world == "night" else FIELD_CHANNELS),
         "image_root": ".",
         "mask_root": "masks",
         "records": [done[i] for i in sorted(done)],

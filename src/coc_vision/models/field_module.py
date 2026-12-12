@@ -17,6 +17,7 @@ from coc_vision.models.components.field_geometry import (
     SCREEN_H,
     SCREEN_W,
     FIELD_CHANNELS,
+    NIGHT_FIELD_CHANNELS,
     FieldLattice,
     fit_lattice_from_mask,
 )
@@ -59,6 +60,7 @@ class FieldLitModule(LightningModule):
         gpu_augment: Whether to apply GPU degradation, flip, and affine augmentations during fit.
         hflip_prob: Probability of lockstep horizontal flip per training sample.
         affine_prob: Probability of mild scale/shift affine augmentation per training sample.
+        world: The village whose ground the first output represents.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917
@@ -76,6 +78,7 @@ class FieldLitModule(LightningModule):
         gpu_augment: bool = True,
         hflip_prob: float = 0.5,
         affine_prob: float = 0.5,
+        world: str = "day",
     ) -> None:
         image_size = (int(image_size[0]), int(image_size[1]))
         channel_weights = (
@@ -86,6 +89,10 @@ class FieldLitModule(LightningModule):
         super().__init__()
         self.save_hyperparameters(logger=False, ignore=["net"])
         self.net = net
+        if world not in {"day", "night"}:
+            raise ValueError(f"Unknown field world: {world}")
+        self.world = world
+        self.channels = NIGHT_FIELD_CHANNELS if world == "night" else FIELD_CHANNELS
         self._image_size = image_size
         self._out_stride = int(out_stride)
         self._channel_weights = channel_weights
@@ -169,13 +176,17 @@ class FieldLitModule(LightningModule):
                 checkpoint["state_dict"][f"net.{k}"] = v.detach().cpu().clone()
         checkpoint["labels"] = {
             "task": "field",
-            "channels": list(FIELD_CHANNELS),
+            "channels": list(self.channels),
             "image_size": list(self._image_size),
             "out_stride": int(self._out_stride),
         }
+        if self.world == "night":
+            checkpoint["labels"].update(world="night", inner_tiles=34)
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         """Restore EMA online state metadata when loading a checkpoint."""
+        if checkpoint.get("labels", {}).get("world", "day") != self.world:
+            raise ValueError("Field checkpoint and configured world differ.")
         self.__dict__["_ema"] = None
         if "ema_online_state_dict" in checkpoint:
             self.__dict__["_restored_online_state"] = checkpoint["ema_online_state_dict"]
@@ -331,12 +342,12 @@ class FieldLitModule(LightningModule):
 
     def _log_eval_epoch(self, prefix: str, state: dict[str, Any]) -> None:
         valid_ious: list[float] = []
-        for ch, name in enumerate(FIELD_CHANNELS):
+        for ch, name in enumerate(self.channels):
             if state["valid_px"][ch] > 0.0:
                 union = state["union"][ch]
                 iou = state["inter"][ch] / union if union > 0.0 else 1.0
                 valid_ious.append(iou)
-                self.log(f"{prefix}/{name}_iou", iou, prog_bar=(name == "playable"))
+                self.log(f"{prefix}/{name}_iou", iou, prog_bar=(ch == 0))
         if valid_ious:
             mean_iou = sum(valid_ious) / len(valid_ious)
             self.log(f"{prefix}/mean_iou", mean_iou, prog_bar=True)

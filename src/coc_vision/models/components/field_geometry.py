@@ -22,6 +22,7 @@ MASK_IGNORE = 128
 MASK_POS = 255
 
 FIELD_CHANNELS: tuple[str, str, str] = ("playable", "no_deploy", "wall")
+NIGHT_FIELD_CHANNELS = ("inner_ground", "no_deploy", "wall")
 
 _HUD_Y_MIN = 727
 HUD_BUTTON_BOXES: dict[str, tuple[int, int, int, int]] = {

@@ -1,6 +1,6 @@
 # @package _global_
 
-# Synthesize a home village field segmentation set under data/coc/synthetic/<name>/
+# Synthesize a field segmentation set under data/coc/synthetic/<name>/
 # uv run --no-sync synthesize_field name=20261207_field_synth_v1 count=4000
 
 defaults:
@@ -10,6 +10,7 @@ defaults:
   - optional local: default
 
 task_name: "synthesize_field"
+world: day
 
 name: ???
 out_dir: ${paths.coc_data_dir}/synthetic/${name}
