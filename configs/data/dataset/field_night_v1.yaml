@@ -1,0 +1,15 @@
+# @package data
+
+synth_train_dirs:
+  - ${paths.coc_data_dir}/synthetic/20261212_night_field_v1_2400
+real_train_dirs:
+  - ${paths.coc_data_dir}/labels/20261212_night_field_sprites/train.txt
+val_sources:
+  - ${paths.coc_data_dir}/synthetic/20261212_night_field_v1_eval150
+  - ${paths.coc_data_dir}/labels/20261212_night_field_sprites/val.txt
+test_sources:
+  - ${paths.coc_data_dir}/eval/night_field
+  - ${paths.coc_data_dir}/eval/night_field_followup
+predict_sources:
+  - ${paths.coc_data_dir}/eval/night/frames
+real_share: 0.4

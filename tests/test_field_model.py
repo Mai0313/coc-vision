@@ -1,11 +1,28 @@
 from __future__ import annotations
 
 import torch
+import pytest
 from timm.utils import reparameterize_model
 
 from coc_vision.models.field_module import FieldLitModule
 from coc_vision.models.components.field_net import FieldNet
 from coc_vision.models.components.field_geometry import FIELD_CHANNELS, FieldLattice
+
+
+def test_night_field_contract_is_distinct_from_home_village() -> None:
+    """The two first-channel meanings cannot silently swap during export."""
+    net = FieldNet(pretrained=False)
+    night = FieldLitModule(net=net, world="night")
+    saved = {}
+    night.on_save_checkpoint(saved)
+    assert saved["labels"]["channels"] == ["inner_ground", "no_deploy", "wall"]
+    assert saved["labels"]["inner_tiles"] == 34
+    assert saved["labels"]["world"] == "night"
+    night.on_load_checkpoint(saved)
+    with pytest.raises(ValueError, match="world differ"):
+        FieldLitModule(net=net).on_load_checkpoint(saved)
+    with pytest.raises(ValueError, match="world differ"):
+        night.on_load_checkpoint({"labels": {"channels": list(FIELD_CHANNELS)}})
 
 
 def test_field_net_forward_and_reparameterize() -> None:

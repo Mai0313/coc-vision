@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 SCREEN_W, SCREEN_H = 1600, 900
 MAP_TILES = 50
+NIGHT_INSET = 8  # The 34-tile inner ground sits at the centre of the renderer canvas.
 BUILD_LO, BUILD_HI = 3, 47
 # Pictures are kept at this many px per tile and the village is drawn at it, then scaled to the screen's tile size once.
 REF_TILE = 30.0
@@ -498,7 +499,7 @@ class VillageRenderer:
         self.grounds = self._grounds([p for p in pics if p["kind"] == "ground"], world="day")
         night_grounds = self._grounds([p for p in pics if p["kind"] == "ground"], world="night")
         self.has_night = bool(night_grounds or self.night_types)
-        self.night_grounds = night_grounds or self.grounds
+        self.night_grounds = night_grounds
         self.bubbles = list(bubbles)
         self.bubbles_dir = Path(bubbles_dir) if bubbles_dir else None
         self._bubble_cache: dict[str, Image.Image] = {}
@@ -621,6 +622,22 @@ class VillageRenderer:
 
     # Layout.
 
+    def night_layout(
+        self, rng: np.random.Generator, q: float
+    ) -> tuple[list[_Item], list[_Item], list[_Item]]:
+        """Place the builder base on the central 34 tiles of the renderer's 50-tile canvas."""
+        free = np.zeros((MAP_TILES, MAP_TILES), dtype=bool)
+        free[NIGHT_INSET:-NIGHT_INSET, NIGHT_INSET:-NIGHT_INSET] = True
+        roster = self._roster(rng, q, _chance(rng, self.config.p_mixed_levels), world="night")
+        if _chance(rng, self.config.p_packed):
+            buildings, cells = self._packed(free, rng, roster, world="night", inset=NIGHT_INSET)
+            walls = self._walls(free, rng, q, cells, world="night")
+        else:
+            buildings = self._buildings(free, rng, roster)
+            walls = self._walls(free, rng, q, world="night")
+        clutter = self._clutter(free, rng, world="night")
+        return buildings, walls, clutter
+
     def _place(
         self, free: np.ndarray, n: int, rng: np.random.Generator, compact: bool, tries: int = 40
     ) -> tuple[int, int] | None:
@@ -707,6 +724,7 @@ class VillageRenderer:
         rng: np.random.Generator,
         roster: list[Building],
         world: str = "day",
+        inset: int = BUILD_LO,
     ) -> tuple[list[_Item], set[tuple[int, int]]]:
         """Lay a base the way players build one: walls around and across a square, its buildings packed inside, gravestones between them.
 
@@ -717,8 +735,9 @@ class VillageRenderer:
         # The square fits its buildings at the density real bases are packed to.
         area = sum(int(b.footprint[0]) ** 2 for b in roster)
         s = round(np.sqrt(area / rng.uniform(*cfg.density))) + 2
-        s = int(np.clip(s, cfg.base_size[0], min(cfg.base_size[1], BUILD_HI - BUILD_LO)))
-        ai, aj = (int(rng.integers(BUILD_LO, BUILD_HI - s + 1)) for _ in range(2))
+        span = MAP_TILES - 2 * inset
+        s = int(np.clip(s, cfg.base_size[0], min(cfg.base_size[1], span)))
+        ai, aj = (int(rng.integers(inset, MAP_TILES - inset - s + 1)) for _ in range(2))
         cells: set[tuple[int, int]] = set()
         if _chance(rng, cfg.p_perimeter):
             for a in range(s):
@@ -861,7 +880,7 @@ class VillageRenderer:
         w, h = round(SCREEN_W / f), round(SCREEN_H / f)
         ox, oy = centre[0] / f, centre[1] / f  # the map's centre on the reference canvas
         canvas = Image.new("RGBA", (w, h), (*tuple(int(c) for c in rng.integers(20, 90, 3)), 255))
-        grounds = self.night_grounds if world == "night" else self.grounds
+        grounds = self.night_grounds if world == "night" and self.night_grounds else self.grounds
         for image, (ax, ay) in grounds[int(rng.integers(len(grounds)))]:
             _composite(canvas, image, round(ox - ax), round(oy - ay))
         ground = canvas.resize((SCREEN_W, SCREEN_H), Image.Resampling.BILINEAR)

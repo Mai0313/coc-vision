@@ -436,6 +436,24 @@ def test_run_pseudo_label_field_e2e(tmp_path: Path) -> None:
         run_pseudo_label_field(cfg)
 
 
+def test_day_pseudo_labels_reject_the_night_experiment(tmp_path: Path) -> None:
+    """Reject the incompatible geometry before creating the output directory."""
+    config_dir = str(Path(__file__).resolve().parents[1] / "configs")
+    dest = tmp_path / "invalid"
+    with initialize_config_dir(version_base="1.3", config_dir=config_dir):
+        cfg = compose(
+            config_name="pseudo_label_field.yaml",
+            overrides=[
+                "experiment=field_night_v1",
+                "model.net.pretrained=false",
+                f"out_dir={dest.as_posix()}",
+            ],
+        )
+    with pytest.raises(ValueError, match="home village"):
+        run_pseudo_label_field(cfg)
+    assert not dest.exists()
+
+
 def test_field_v3_hydra_configs() -> None:
     """Verify `field_v3` and `field_v3_lite` Hydra composition and `FieldLitModule` instantiation."""
     config_dir = str(Path(__file__).resolve().parents[1] / "configs")

@@ -1,4 +1,4 @@
-"""Synthetic home village field segmentation renderer."""
+"""Synthetic village field segmentation renderer."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from coc_vision.data.components.village_synth import (
     SCREEN_H,
     SCREEN_W,
     MAP_TILES,
+    NIGHT_INSET,
     VillageItem,
     VillageRenderer,
     chance,
@@ -68,6 +69,7 @@ class FieldSynthConfig:
     zone_checker: tuple[float, float] = (0.0, 0.14)
     zone_line: tuple[float, float] = (0.30, 0.92)
     band_dark: tuple[float, float] = (0.48, 0.70)
+    world: str = "day"
 
 
 @dataclass
@@ -235,7 +237,7 @@ def _corner_outlier_spots(
 
 
 class FieldRenderer:
-    """Render 1600x900 synthetic home village frames with 3-channel field masks."""
+    """Render 1600x900 synthetic village frames with 3-channel field masks."""
 
     def __init__(
         self,
@@ -372,7 +374,7 @@ class FieldRenderer:
         for box in badges:
             if chance(rng, self.village.config.p_badge):
                 self.village.draw_badge(screen, box, rng)
-        self.village.draw_bubbles(screen, bubble_targets, None, rng, world="day")
+        self.village.draw_bubbles(screen, bubble_targets, None, rng, world=self.config.world)
 
     def _apply_hud(
         self, screen: Image.Image, rng: np.random.Generator
@@ -416,15 +418,33 @@ class FieldRenderer:
     def render(self, rng: np.random.Generator) -> FieldSample:
         """Render one synthetic 1600x900 village image and its ``(Hm, Wm, 3)`` mask."""
         cfg = self.config
-        t = float(rng.uniform(*cfg.tile_px))
-        centre = (float(rng.uniform(*cfg.centre_x)), float(rng.uniform(*cfg.centre_y)))
+        night = cfg.world == "night"
+        if night:
+            # Both stages have two zoom bands. Close stage-two openings often lose the right edge.
+            close = chance(rng, 0.2)
+            t = float(rng.uniform(42, 46) if close else rng.uniform(30.5, 34))
+            x = rng.uniform(1110, 1200) if close and chance(rng, 0.45) else rng.uniform(685, 915)
+            centre = (float(x), float(rng.uniform(320, 555)))
+        else:
+            t = float(rng.uniform(*cfg.tile_px))
+            centre = (float(rng.uniform(*cfg.centre_x)), float(rng.uniform(*cfg.centre_y)))
         lattice = FieldLattice.from_center(centre[0], centre[1], t * MAP_SLOPE)
 
-        screen = self.village.render_ground(rng, t, centre, world="day")
-        screen = _apply_scenery_diversity(screen, lattice, rng, cfg)
-
-        q = float(rng.random())
-        items, building_tiles, wall_tiles = self._layout_items(rng, q)
+        # Both night backdrops put the inner diamond 26 source pixels below the anchor at 56 px/tile.
+        ground_centre = (centre[0], centre[1] - t * 26 / 56) if night else centre
+        screen = self.village.render_ground(rng, t, ground_centre, world=cfg.world)
+        if night:
+            buildings, walls, clutter = self.village.night_layout(rng, float(rng.random()))
+            items = sorted(buildings + walls + clutter, key=lambda it: it.depth)
+            building_tiles = np.zeros((MAP_TILES, MAP_TILES), dtype=bool)
+            wall_tiles = np.zeros_like(building_tiles)
+            for it in buildings:
+                building_tiles[it.i0 : it.i0 + it.n, it.j0 : it.j0 + it.n] = True
+            for it in walls:
+                wall_tiles[it.i0, it.j0] = True
+        else:
+            screen = _apply_scenery_diversity(screen, lattice, rng, cfg)
+            items, building_tiles, wall_tiles = self._layout_items(rng, float(rng.random()))
         no_deploy_tiles = _dilate_3x3_grid(building_tiles | wall_tiles)
 
         has_red_line = chance(rng, cfg.p_zone)
@@ -438,7 +458,8 @@ class FieldRenderer:
             screen, hud_opaque = self._apply_hud(screen, rng)
 
         hm, wm = cfg.mask_size
-        playable_m = lattice.render_diamond_mask((hm, wm))
+        # Only the inner 34-tile ground is measured on night frames. Do not infer legal drops from its edge.
+        playable_m = lattice.render_diamond_mask((hm, wm), lo=NIGHT_INSET, hi=MAP_TILES - NIGHT_INSET) if night else lattice.render_diamond_mask((hm, wm))
         no_deploy_m = _rasterize_tile_grid(no_deploy_tiles, lattice, (hm, wm))
         wall_m = _rasterize_tile_grid(wall_tiles, lattice, (hm, wm))
 
