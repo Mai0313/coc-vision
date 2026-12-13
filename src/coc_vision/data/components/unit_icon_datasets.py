@@ -319,6 +319,7 @@ class LabelledScreens(Dataset[Sample]):
             labels = [lookup.get((screen["world"], b["unit"]), -1) for b in screen["boxes"]]
             self.items.append({
                 "path": root / "frames" / screen["file"],
+                "target": lookup[screen["world"], screen["target"]] if screen.get("target") else None,
                 "boxes": np.asarray(boxes, np.float32).reshape(-1, 4),
                 "labels": np.asarray(labels, np.int64),
                 "world": screen["world"],
@@ -350,6 +351,7 @@ class LabelledScreens(Dataset[Sample]):
             "screen": item["screen"],
             "styles": item["styles"],
             "scope": self.scope,
+            "target": item["target"],
         }
         target = _target(item["boxes"], item["labels"], size)
         return image, target, WORLDS.index(item["world"]), meta

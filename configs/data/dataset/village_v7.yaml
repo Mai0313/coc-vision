@@ -1,16 +1,16 @@
 # @package data
 
-# The first v7 teacher uses day pseudo-labels and independent night sprite matches.
+# Combined home village and builder base split: day examples from v6 (whose builder bases were background) plus labelled builder base synthetic frames, v7a night pseudo-labels, and pseudo-v6 day labels.
 synthetic_dirs:
+  - ${paths.coc_data_dir}/synthetic/20261213_village_v7_day
   - ${paths.coc_data_dir}/synthetic/20261213_village_v7_6k
-# real scout screens re-labelled by `v5` (`pseudo-v5`): the train lists are trained on, the val lists choose the checkpoint
 train_lists:
-  - ${paths.coc_data_dir}/labels/20261212_night_village_sprites/train.txt
-  - ${paths.coc_data_dir}/labels/20261202_farming-1130_pseudo-v5/train.txt
-  - ${paths.coc_data_dir}/labels/20261202_farming-1201_pseudo-v5/train.txt
-  - ${paths.coc_data_dir}/labels/20261202_armies_pseudo-v5/train.txt
+  - ${paths.coc_data_dir}/labels/20261213_night_pseudo_v7a/train.txt
+  - ${paths.coc_data_dir}/labels/20261203_farming-1130_pseudo-v6/train.txt
+  - ${paths.coc_data_dir}/labels/20261203_farming-1201_pseudo-v6/train.txt
+  - ${paths.coc_data_dir}/labels/20261203_armies_pseudo-v6/train.txt
 val_lists:
   - ${paths.coc_data_dir}/labels/20261212_night_village_sprites/val.txt
-  - ${paths.coc_data_dir}/labels/20261202_farming-1130_pseudo-v5/val.txt
-  - ${paths.coc_data_dir}/labels/20261202_farming-1201_pseudo-v5/val.txt
-  - ${paths.coc_data_dir}/labels/20261202_armies_pseudo-v5/val.txt
+  - ${paths.coc_data_dir}/labels/20261203_farming-1130_pseudo-v6/val.txt
+  - ${paths.coc_data_dir}/labels/20261203_farming-1201_pseudo-v6/val.txt
+  - ${paths.coc_data_dir}/labels/20261203_armies_pseudo-v6/val.txt

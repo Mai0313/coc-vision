@@ -202,6 +202,18 @@ def test_building_types_count_a_wrong_level_as_the_right_building() -> None:
     assert module._name(2) == "Cannon 2-3"
 
 
+def test_targeted_exam_keeps_other_levels_but_excludes_other_building_types() -> None:
+    """Only a tower is labelled on an own-village tower exam."""
+    module = _module()
+    classes = [dict(c) for c in _VILLAGE_LABELS["classes"]]
+    classes[0].update(kind="building", name="Clock Tower", world="day")
+    module.set_labels({"classes": classes})
+    batch = _frame_batch("buildings", [1])
+    batch[3][0]["target"] = 1
+    assert not len(module._frames_of(_decoded(0), batch)[0].boxes)
+    assert module._frames_of(_decoded(2), batch)[0].labels.tolist() == [2]
+
+
 def test_forward_matches_decode_on_maps() -> None:
     """Sparse top-k classification inside `forward` produces the exact same detections as `decode(maps(x))`."""
     net = _net(max_detections=7, min_score=0.0)

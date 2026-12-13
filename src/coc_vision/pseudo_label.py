@@ -355,6 +355,14 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
         msg = f"{out} exists; label into a new folder."
         raise FileExistsError(msg)
     use_army = bool(cfg.get("army", False))
+    worlds = _screen_worlds(paths)
+    if "night" in worlds:
+        if use_army:
+            raise ValueError("Army manifests are only supported on home village scouts.")
+        if 0 < int(cfg.val_count) < len(paths):
+            raise ValueError(
+                "Keep both stages together. Label one frozen split at a time with val_count=0 or the full count."
+            )
     armies = load_armies(paths) if use_army else None
 
     data = hydra.utils.instantiate(cfg.data)
@@ -376,10 +384,6 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
     )
     for s, p in zip(screens, paths, strict=True):
         s["file"] = p.resolve().relative_to(root).as_posix()
-    if any(s["world"] == "night" for s in screens) and 0 < int(cfg.val_count) < len(screens):
-        raise ValueError(
-            "Keep both stages together. Label one frozen split at a time with val_count=0 or the full count."
-        )
     counts = write_split(screens, out, int(cfg.val_count), int(cfg.seed))
     record = {
         "ckpt_path": str(cfg.ckpt_path),

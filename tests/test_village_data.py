@@ -1,14 +1,20 @@
 import json
+import shutil
 from pathlib import Path
 
 from PIL import Image
 import numpy as np
+import torch
 import pytest
+from scripts.prepare_night_benchmark import prepare as prepare_night_benchmark
 
+from coc_vision.models.detect_module import DetectLitModule
 from coc_vision.data.components.units import load_units
 from coc_vision.data.unit_icon_datamodule import UnitIconDataModule
 from coc_vision.data.components.screen_synth import BAND_TOP, ScreenConfig
+from coc_vision.models.components.detect_net import DetectNet
 from coc_vision.data.components.village_synth import (
+    Building,
     VillageConfig,
     VillageRenderer,
     build_hud,
@@ -16,7 +22,11 @@ from coc_vision.data.components.village_synth import (
     load_buildings,
     _clean_additive_black_mattes,
 )
-from coc_vision.data.components.unit_icon_datasets import LabelledScreens, SyntheticScreens
+from coc_vision.data.components.unit_icon_datasets import (
+    LabelledScreens,
+    SyntheticScreens,
+    collate_screens,
+)
 
 
 def _buildings_dir(root: Path) -> Path:
@@ -268,6 +278,35 @@ def test_clean_additive_black_mattes_strips_large_opaque_patches_only() -> None:
     assert cleaned[40, 20, 3] == 0
 
 
+def test_night_labels_stay_on_their_own_world(coc_village_dir: Path, tmp_path: Path) -> None:
+    """The same night sprite is background in v6 and a labelled building when opted in."""
+    folder = tmp_path / "buildings"
+    shutil.copytree(_buildings_dir(coc_village_dir), folder)
+    day = load_buildings(folder)
+    night = load_buildings(folder, len(day), world="night")
+    with pytest.raises(ValueError, match="night ground"):
+        VillageRenderer(folder, day + night)
+    manifest = folder / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["images"].extend([
+        {**pic, "world": "night"} for pic in data["images"] if pic["kind"] in ("wall", "ground")
+    ])
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    config = VillageConfig(fill=(1, 1), tile_px=(25, 25), p_zone=0, min_visible=0.0)
+    renderer = VillageRenderer(folder, day + night, config=config)
+    seen = set()
+    for i in range(8):
+        _, _, labels = renderer.render(np.random.default_rng(i), world="night")
+        seen.update(labels[labels >= 0].tolist())
+    assert seen == {night[0].index}
+    _, _, labels = renderer.render(np.random.default_rng(0), world="day")
+    assert all(label < len(day) for label in labels)
+    _, _, legacy = VillageRenderer(folder, day, config=config).render(
+        np.random.default_rng(0), world="night"
+    )
+    assert all(label < 0 for label in legacy)
+
+
 def test_bubbles_and_night_buildings_render_with_clean_boxes(
     coc_village_dir: Path, tmp_path: Path
 ) -> None:
@@ -375,3 +414,122 @@ def test_bubbles_and_night_buildings_render_with_clean_boxes(
     )
     assert len(covered_boxes) > 0
     assert all(lbl == -1 for lbl in covered_lbl)
+
+
+def test_prepare_night_benchmark_and_targeted_labelled_screens(tmp_path: Path) -> None:
+    """`prepare_night_benchmark` joins battle openings and Clock Tower records and `LabelledScreens` resolves JSON `target` filters."""
+    night_frames = tmp_path / "eval" / "night" / "frames"
+    own_frames = tmp_path / "eval" / "night_own" / "frames"
+    night_frames.mkdir(parents=True)
+    own_frames.mkdir(parents=True)
+    for folder, name in (
+        (night_frames, "s1.png"),
+        (night_frames, "s2.png"),
+        (own_frames, "ct_plain.png"),
+        (own_frames, "ct_sel.png"),
+    ):
+        Image.new("RGB", (160, 90)).save(folder / name)
+
+    (tmp_path / "eval" / "night" / "labels.json").write_text(
+        json.dumps({
+            "screens": [
+                {
+                    "file": "s1.png",
+                    "screen": "stage_1",
+                    "world": "night",
+                    "boxes": [{"box": [10, 10, 40, 40], "unit": "BB_Cannon_1", "style": "3x3"}],
+                }
+            ]
+        }),
+        encoding="utf-8",
+    )
+    (tmp_path / "eval" / "night" / "followup.json").write_text(
+        json.dumps({
+            "screens": [
+                {
+                    "file": "s2.png",
+                    "screen": "stage_2",
+                    "world": "night",
+                    "boxes": [{"box": [20, 20, 50, 50], "unit": "Clock_Tower_10", "style": "4x4"}],
+                }
+            ]
+        }),
+        encoding="utf-8",
+    )
+    (tmp_path / "eval" / "night_own" / "clock_tower.json").write_text(
+        json.dumps({
+            "target": "Clock_Tower_10",
+            "records": [
+                {"file": "ct_plain.png", "selected": False, "box": [30, 20, 70, 60]},
+                {"file": "ct_sel.png", "selected": True, "box": [35, 25, 75, 65]},
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    prepare_night_benchmark(tmp_path)
+    dest = tmp_path / "eval" / "night_benchmark"
+    worlds_rows = (dest / "frames" / "worlds.tsv").read_text(encoding="utf-8").splitlines()
+    assert worlds_rows == ["s1\tnight", "s2\tnight", "ct_plain\tnight", "ct_sel\tnight"]
+
+    buildings = [
+        Building(
+            0, "BB_Cannon_1", "Cannon", "Cannon", None, "night", "building", [1, 1], [3, 3], []
+        ),
+        Building(
+            1,
+            "Clock_Tower_9",
+            "Clock Tower",
+            "Clock Tower",
+            None,
+            "night",
+            "building",
+            [9, 9],
+            [4, 4],
+            [],
+        ),
+        Building(
+            2,
+            "Clock_Tower_10",
+            "Clock Tower",
+            "Clock Tower",
+            None,
+            "night",
+            "building",
+            [10, 10],
+            [4, 4],
+            [],
+        ),
+    ]
+    ds = LabelledScreens(dest, units=(), image_size=(36, 64), buildings=buildings)
+    assert [item["screen"] for item in ds.items] == [
+        "stage_1",
+        "stage_2",
+        "clock",
+        "clock_selected",
+    ]
+    assert [item["target"] for item in ds.items] == [None, None, 2, 2]
+
+    batch = collate_screens([ds[2]])
+    net = DetectNet(num_classes=3, pretrained=False, max_detections=5, min_score=0.05)
+    module = DetectLitModule(net=net, num_classes=3, optimizer=torch.optim.AdamW, scheduler=None)
+    module.set_labels({"classes": [b.to_dict() for b in buildings]})
+    boxes = torch.tensor([[[0.1, 0.1, 0.4, 0.4], [0.2, 0.2, 0.5, 0.5]]])
+    scores = torch.tensor([[0.95, 0.90]])
+    logits = torch.tensor([[[8.0, -4.0, -4.0], [-4.0, 8.0, -4.0]]])
+    (frame,) = module._frames_of((boxes, scores, logits), batch)
+    # Non-target Cannon (index 0) is dropped; alternate-level Clock Tower 9 (index 1) stays.
+    assert frame.labels.tolist() == [1]
+
+    # Duplicate filenames across benchmark sources fail cleanly.
+    dup_root = tmp_path / "dup"
+    shutil.copytree(tmp_path / "eval" / "night", dup_root / "eval" / "night")
+    shutil.copytree(tmp_path / "eval" / "night_own", dup_root / "eval" / "night_own")
+    (dup_root / "eval" / "night" / "followup.json").write_text(
+        json.dumps({
+            "screens": [{"file": "s1.png", "screen": "stage_2", "world": "night", "boxes": []}]
+        }),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Repeated frame"):
+        prepare_night_benchmark(dup_root)
