@@ -274,6 +274,38 @@ def test_confident_buildings_become_labels_and_the_rest_ignore_regions(tmp_path:
     assert screen["boxes"][-1]["box"] == [0, 728, 1600, 900]
 
 
+def test_night_pseudo_labels_require_a_night_detector(tmp_path: Path) -> None:
+    """Decode a tagged opening with night logits and keep the tag in the labels."""
+    path = tmp_path / "opening.png"
+    Image.new("RGB", (1600, 900)).save(path)
+    (tmp_path / "worlds.tsv").write_text("opening\tnight\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="builder base"):
+        label_screens(_Model(), [path], (36, 64), 0.7, 0.3, [])  # ty: ignore[invalid-argument-type]
+
+    class NightModel(_Model):
+        labels: ClassVar[dict[str, Any]] = {
+            "classes": [
+                _CLASSES[0],
+                {
+                    **_CLASSES[1],
+                    "world": "night",
+                    "key": "night/BB_Cannon_3",
+                    "class_id": "BB_Cannon_3",
+                },
+            ]
+        }
+
+        def _frames_of(
+            self, decoded: tuple[torch.Tensor, ...], batch: tuple[Any, ...]
+        ) -> list[Frame]:
+            assert batch[2].tolist() == [1]
+            return super()._frames_of(decoded, batch)
+
+    (screen,) = label_screens(NightModel(), [path], (36, 64), 0.7, 0.3, [])  # ty: ignore[invalid-argument-type]
+    assert screen["world"] == "night"
+    assert screen["boxes"][0]["key"] == "night/BB_Cannon_3"
+
+
 def test_the_split_keeps_its_count_apart(tmp_path: Path) -> None:
     """`labels.json` holds every screen; `val.txt` lists `val_count` of them and `train.txt` the rest."""
     screens = [

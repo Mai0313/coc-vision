@@ -592,6 +592,12 @@ class DetectLitModule(LightningModule):
         self.log("val/map50", result["map50"], prog_bar=True)
         self.log("val/right", result["right"] / max(1, result["boxes"]))
         self.log("val/false", float(result["false"]))
+        for stage in ("stage_1", "stage_2"):
+            frames = [f for f in self._frames if f.screen == stage]
+            if frames:
+                counts = score_frames(frames, self.iou_threshold, self.score_threshold)
+                self.log(f"val/{stage}/right", counts["right"] / max(1, counts["boxes"]))
+                self.log(f"val/{stage}/false", float(counts["false"]))
         self.val_map_best(result["map50"])
         self.log("val/map50_best", self.val_map_best.compute(), sync_dist=True, prog_bar=True)
 

@@ -353,6 +353,18 @@ def test_bubbles_and_night_buildings_render_with_clean_boxes(
     # Night rendering renders night buildings as clutter (never boxed as building classes) and boxes night bubbles if present.
     _, _, night_lbl = renderer.render(np.random.default_rng(0), world="night")
     assert all(idx < 0 or idx >= len(units) + len(buildings) for idx in night_lbl.tolist())
+    # The new classes must come after all v6 classes, including the shared bubbles.
+    v7 = UnitIconDataModule(
+        icons_dir=str(icons_dir),
+        buildings_dir=str(buildings_dir),
+        bubbles_dir=str(bubbles_dir),
+        night_buildings=True,
+    )
+    entries = v7.labels["classes"]
+    assert entries[:-1] == dm.labels["classes"]
+    assert entries[-1]["key"] == "night/BB_Cannon_1"
+    assert entries[-1]["index"] == dm.num_classes
+    assert v7.num_classes == dm.num_classes + 1
     # Covered pasted bubbles emit -1 ignore boxes rather than leaving visible pixels unlabelled.
     covered_boxes, covered_lbl = renderer._place_bubbles(
         Image.new("RGB", (1600, 900)),

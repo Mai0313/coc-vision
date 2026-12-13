@@ -17,7 +17,7 @@ import torch
 from coc_vision.utils import RankedLogger, setup_project_root
 from coc_vision.data.components.eval_guard import refuse_eval, exam_screens
 from coc_vision.data.components.screen_synth import BAND_TOP
-from coc_vision.data.components.unit_icon_datasets import to_tensor
+from coc_vision.data.components.unit_icon_datasets import WORLDS, to_tensor
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -176,6 +176,20 @@ def _screen_boxes(  # noqa: PLR0913, PLR0917
     return boxes
 
 
+def _screen_worlds(paths: Sequence[Path]) -> list[str]:
+    """Read the village recorded for each opening. Legacy scout folders contain only day frames."""
+    villages: dict[Path, dict[str, str]] = {}
+    for folder in {p.parent for p in paths}:
+        tsv = folder / "worlds.tsv"
+        if tsv.is_file():
+            villages[folder] = dict(
+                row.split("\t")
+                for row in tsv.read_text(encoding="utf-8").splitlines()
+                if row.strip()
+            )
+    return [villages.get(p.parent, {}).get(p.stem, "day") for p in paths]
+
+
 @torch.inference_mode()
 def label_screens(  # noqa: PLR0913, PLR0917
     model: DetectLitModule,
@@ -187,7 +201,7 @@ def label_screens(  # noqa: PLR0913, PLR0917
     batch_size: int = 8,
     armies: Sequence[Sequence[str] | None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Detect on day village screens and turn the detections into labels.
+    """Detect on village screens and turn the detections into labels for the recorded world.
 
     A building or bubble detection scoring at least `keep_score` becomes a labelled box. Any other detection whose final score or centre score reaches `ignore_score`, a unit picture among them, becomes a box with no class, which no prediction is charged for and no training teaches either way: a building found where it stands but not told apart from its neighbours scores low only for its class. Each of `ignore_regions` becomes such a box too, and a detection centred in one is left out. When `armies` is given for a screen, card-row `ignore_regions` are omitted and non-edge card detections matching the screen's known army become labelled unit boxes.
 
@@ -215,6 +229,12 @@ def label_screens(  # noqa: PLR0913, PLR0917
         msg = f"Expected {len(paths)} army entries, got {len(armies)}."
         raise ValueError(msg)
     classes = model.labels["classes"]
+    worlds = _screen_worlds(paths)
+    if "night" in worlds:
+        if not any(c["world"] == "night" and c.get("kind") == "building" for c in classes):
+            raise ValueError("The checkpoint cannot label builder base buildings.")
+        if armies is not None:
+            raise ValueError("Army manifests are only supported on home village scouts.")
     day_units = {
         c["en"]: i
         for i, c in enumerate(classes)
@@ -239,7 +259,9 @@ def label_screens(  # noqa: PLR0913, PLR0917
             torch.stack(images).to(device),
             [{"boxes": torch.zeros(0, 4), "labels": torch.zeros(0, dtype=torch.long)}]
             * len(chunk),
-            torch.zeros(len(chunk), dtype=torch.long, device=device),
+            torch.tensor(
+                [WORLDS.index(w) for w in worlds[start : start + len(chunk)]], device=device
+            ),
             metas,
         )
         decoded = model(batch[0])
@@ -259,7 +281,12 @@ def label_screens(  # noqa: PLR0913, PLR0917
                 unit_indices,
                 army_indices[start + bi] if army_indices is not None else None,
             )
-            screens.append({"file": p.name, "screen": "village", "world": "day", "boxes": boxes})
+            screens.append({
+                "file": p.name,
+                "screen": "village",
+                "world": worlds[start + bi],
+                "boxes": boxes,
+            })
         log.info(f"Labelled {min(start + batch_size, len(paths))} of {len(paths)} screens.")
     return screens
 
@@ -308,7 +335,11 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
         FileExistsError: If `cfg.out_dir` exists.
     """
     pattern = Path(cfg.frames)
-    paths = sorted(pattern.parent.glob(pattern.name))
+    root = Path(cfg.paths.coc_data_dir).resolve()
+    if pattern.suffix == ".txt" and pattern.is_file():
+        paths = [root / row for row in pattern.read_text(encoding="utf-8").splitlines() if row]
+    else:
+        paths = sorted(pattern.parent.glob(pattern.name))
     if not paths:
         msg = f"No screen matches {cfg.frames}."
         raise ValueError(msg)
@@ -316,7 +347,6 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
     if found := exam_screens(paths, Path(cfg.eval_dir)):
         msg = f"{len(found)} screens are test screens and are never trained on: {[p.name for p in found]}"
         raise ValueError(msg)
-    root = Path(cfg.paths.coc_data_dir).resolve()
     if outside := [p for p in paths if not p.resolve().is_relative_to(root)]:
         msg = f"{len(outside)} screens lie outside {root}: {[str(p) for p in outside[:3]]}"
         raise ValueError(msg)
@@ -346,6 +376,10 @@ def pseudo_label(cfg: DictConfig) -> dict[str, Any]:
     )
     for s, p in zip(screens, paths, strict=True):
         s["file"] = p.resolve().relative_to(root).as_posix()
+    if any(s["world"] == "night" for s in screens) and 0 < int(cfg.val_count) < len(screens):
+        raise ValueError(
+            "Keep both stages together. Label one frozen split at a time with val_count=0 or the full count."
+        )
     counts = write_split(screens, out, int(cfg.val_count), int(cfg.seed))
     record = {
         "ckpt_path": str(cfg.ckpt_path),
