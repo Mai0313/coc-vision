@@ -176,7 +176,7 @@ class DetectLitModule(LightningModule):
         # A building's type is its name whatever the level; a unit or bubble is its own type.
         types: dict[str, int] = {}
         self.class_type = [
-            types.setdefault(f"building/{c['name']}" if b else c["key"], len(types))
+            types.setdefault(f"building/{c['world']}/{c['name']}" if b else c["key"], len(types))
             for c, b in zip(classes, self.class_building, strict=True)
         ]
 
@@ -500,6 +500,11 @@ class DetectLitModule(LightningModule):
                 pred_mask, gt_mask = masks
                 keep &= pred_mask[labels[i]]
                 gt_labels = gt_labels.masked_fill(~gt_mask[gt_labels.clamp(min=0)], -1)
+            if meta.get("target") is not None:
+                # Own-village exams may label only one building type, at any level.
+                target = self.class_type[int(meta["target"])]
+                by_type = torch.tensor(self.class_type, device=labels.device)
+                keep &= by_type[labels[i]] == target
             frames.append(
                 Frame(
                     id=str(meta["id"]),
@@ -592,6 +597,12 @@ class DetectLitModule(LightningModule):
         self.log("val/map50", result["map50"], prog_bar=True)
         self.log("val/right", result["right"] / max(1, result["boxes"]))
         self.log("val/false", float(result["false"]))
+        for stage in ("stage_1", "stage_2"):
+            frames = [f for f in self._frames if f.screen == stage]
+            if frames:
+                counts = score_frames(frames, self.iou_threshold, self.score_threshold)
+                self.log(f"val/{stage}/right", counts["right"] / max(1, counts["boxes"]))
+                self.log(f"val/{stage}/false", float(counts["false"]))
         self.val_map_best(result["map50"])
         self.log("val/map50_best", self.val_map_best.compute(), sync_dist=True, prog_bar=True)
 
@@ -612,12 +623,11 @@ class DetectLitModule(LightningModule):
         """Log the test scores and write the report and review sheet."""
         screens = {}
         for screen in sorted({f.screen for f in self._frames} - {""}):
-            part = score_frames(
-                [f for f in self._frames if f.screen == screen],
-                self.iou_threshold,
-                self.score_threshold,
-            )
+            subset = [f for f in self._frames if f.screen == screen]
+            part = score_frames(subset, self.iou_threshold, self.score_threshold)
             screens[screen] = {k: v for k, v in part.items() if k != "ap50"}
+            if subset[0].scope == "buildings":
+                screens[screen]["building_types"] = self._building_types(subset)
             self.log(f"test/{screen}/map50", part["map50"])
             self.log(f"test/{screen}/right", part["right"] / max(1, part["boxes"]))
         result = score_frames(self._frames, self.iou_threshold, self.score_threshold)
@@ -635,9 +645,11 @@ class DetectLitModule(LightningModule):
         )
         self._review(out / "detect_review.png")
 
-    def _building_types(self) -> dict[str, Any] | None:
+    def _building_types(self, subset: list[Frame] | None = None) -> dict[str, Any] | None:
         """Score the building screens again with each class replaced by its building type, so a right building at the wrong level counts as right."""
-        frames = [f for f in self._frames if f.scope == "buildings"]
+        frames = [
+            f for f in (self._frames if subset is None else subset) if f.scope == "buildings"
+        ]
         if not frames:
             return None
         types = torch.tensor(self.class_type)
@@ -650,8 +662,9 @@ class DetectLitModule(LightningModule):
             for f in frames
         ]
         result = score_frames(copies, self.iou_threshold, self.score_threshold)
-        self.log("test/building_type/map50", result["map50"])
-        self.log("test/building_type/right", result["right"] / max(1, result["boxes"]))
+        if subset is None:
+            self.log("test/building_type/map50", result["map50"])
+            self.log("test/building_type/right", result["right"] / max(1, result["boxes"]))
         return {k: v for k, v in result.items() if k != "ap50"}
 
     def _name(self, index: int) -> str:

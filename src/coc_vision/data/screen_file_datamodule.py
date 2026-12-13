@@ -42,6 +42,7 @@ class ScreenFileDataModule(UnitIconDataModule):
         num_workers: Loader worker processes, each below normal priority.
         pin_memory: Whether to pin memory in data loaders.
         gpu_augment: Whether training runs image degradation and color jitter in batched GPU ops instead of CPU dataloader workers.
+        night_buildings: Append builder base building classes after all existing classes.
         bubbles_dir: Optional directory of extracted overhead bubble indicators (`manifest.json`), or `None`.
 
     Raises:
@@ -70,6 +71,7 @@ class ScreenFileDataModule(UnitIconDataModule):
         pin_memory: bool = False,
         gpu_augment: bool = True,
         bubbles_dir: str | None = None,
+        night_buildings: bool = False,
     ) -> None:
         # Plain types before the hyperparameters are saved: a checkpoint holding OmegaConf containers does not load with `weights_only=True`.
         synthetic_dirs = [str(d) for d in synthetic_dirs]
@@ -90,6 +92,7 @@ class ScreenFileDataModule(UnitIconDataModule):
             buildings_dir=buildings_dir,
             eval_dir=eval_dir,
             bubbles_dir=bubbles_dir,
+            night_buildings=night_buildings,
         )
         self.data_root = Path(data_root)
         self.synthetic_dirs = [Path(d) for d in synthetic_dirs]

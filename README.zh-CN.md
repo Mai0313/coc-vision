@@ -6,7 +6,7 @@
 
 </div>
 
-为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：在任何画面上找出单位图片与主村庄建筑（附等级）的检测器，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
+为 [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc) 打造的《部落冲突》视觉模型：同时识别单位图片、主村庄建筑、顶端气泡与建筑大师基地建筑（附等级）的双世界检测器，以及场地分割模型，以 PyTorch Lightning + Hydra 训练、以 `uv` 管理。项目由 [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template) 创建，保留其 MNIST 示例作为模板的端到端检查。
 
 其他语言: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -166,6 +166,8 @@ data/coc/labels/20261212_night_split/val.txt       26 + 24
 data/coc/eval/night/frames/                       56 + 48
 ```
 
+已复核的第一、二阶段夜世界开局（`eval/night/`）与自家时光钟塔样本（`eval/night_own/`）可通过 `uv run --no-sync python -m scripts.prepare_night_benchmark` 合并至 `eval/night_benchmark/`，供 `evaluate` 搭配 `data.building_exams_dir=data/coc/eval/night_benchmark` 计分。
+
 ### `synthetic/<YYYYMMDD>_<名称>_<数量>/`
 
 ```text
@@ -206,7 +208,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### 数据集版本
 
-`configs/data/dataset/<名称>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<名称>` 选用；`village_v2.yaml` 是 `village_v2` 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`village_v3.yaml` 改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注），`village_v4.yaml` 改采 `v3` 重标的同批切分（`pseudo-v3`），`village_v5.yaml` 改采 `v4c` 重标的 `pseudo-v4`（171,129 个标注框），`village_v5_lite.yaml` 使用 `v5` 重标的 `pseudo-v5`（173,464 个标注框），`village_v6.yaml` 结合 `synthetic/20261203_village_v6_20k`（气泡、夜世界杂物、去背精灵）与 `pseudo-v5`，`village_v6_lite.yaml` 则在 `synthetic/20261203_village_v6_20k` 上配对 `pseudo-v6`（174,281 个正样本框与 2,282 个忽略框）。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
+`configs/data/dataset/<名称>.yaml` 指定一次训练读的东西：`synthetic_dirs`、训练用真实画面的 `train_lists`，以及用来选 checkpoint 的 `val_lists`。新的数据版本就是在这里加一个新文件，用 `data/dataset=<名称>` 选用；`village_v2.yaml` 是 `village_v2` 训练与验证用的数据（`synthetic/20261201_village_20k` 的 20,000 张画面，加上 `labels/20261201_scout_pseudo-v1` 的 `train.txt` 450 张与 `val.txt` 50 张），`village_v3.yaml` 改用三批 `pseudo-v2b` 侦查标注集（1,801 张训练与 200 张验证画面，军队批附带卡片列单位标注），`village_v4.yaml` 改采 `v3` 重标的同批切分（`pseudo-v3`），`village_v5.yaml` 改采 `v4c` 重标的 `pseudo-v4`（171,129 个标注框），`village_v5_lite.yaml` 使用 `v5` 重标的 `pseudo-v5`（173,464 个标注框），`village_v6.yaml` 结合 `synthetic/20261203_village_v6_20k`（气泡、夜世界杂物、去背精灵）与 `pseudo-v5`，`village_v6_lite.yaml` 在 `synthetic/20261203_village_v6_20k` 上配对 `pseudo-v6`（174,281 个正样本框与 2,282 个忽略框），而 `village_v7.yaml`（由 `village_v7` 与 `village_v7_lite` 共用）结合 `synthetic/20261213_village_v7_day`（17,977 张日间合成画面）与 `synthetic/20261213_village_v7_6k`（6,000 张含夜世界建筑标注的双世界合成画面），搭配 `labels/20261213_night_pseudo_v7a`（527 张真实夜世界开局）与 `pseudo-v6`。只要任何列出的文件、任何合成集，或任何背景、HUD 来源、编辑器地板位于 `eval/` 底下，加载就会被拒绝。
 
 ### 数据从哪来
 
@@ -285,7 +287,7 @@ uv run --no-sync export experiment=unit_icons ckpt_path=/path/to/checkpoint.ckpt
 
 ## 村庄检测器
 
-同一个网络也找出主村庄的建筑，并附上等级（所有 `kind: building`、`world: day` 的 `class_id`，19.32.4 版共 487 个，排在 144 个单位类别之后），并在 `village_v6` 新增 28 个顶端气泡类别（共 659 类）。城墙、陷阱、障碍物、装饰与建筑大师基地的建筑不是类别；建筑大师基地战斗画面在 `village_v6` 下会改画不计分的夜世界建筑、城墙与地表纹理（`world: night`、`label: -2`）以抑制背景误报。
+同一个网络也找出主村庄的建筑，并附上等级（所有 `kind: building`、`world: day` 的 `class_id`，19.32.4 版共 487 个，排在 144 个单位类别之后），在 `village_v6` 新增 28 个顶端气泡类别（共 659 类），并在 `village_v7` / `village_v7_lite` 接续附加 246 个建筑大师基地建筑类别（`data.night_buildings=true`、`world: night`，共 905 类，原有 `0..658` 索引不变）。城墙、陷阱、障碍物与装饰不是类别；`village_v6` 下的建筑大师基地战斗画面以不计分的夜世界建筑、城墙与地表纹理（`world: night`、`label: -2`）抑制误报，而 `village_v7` 则在两种缩放倍率与两阶段开局下完整标注夜世界建筑。
 
 没有任何来源提供真实画面上建筑的位置，所以只用合成画面训练，由[村庄地图几何](#%E6%9D%91%E5%BA%84%E5%9C%B0%E5%9B%BE%E5%87%A0%E4%BD%95)用 `raw/art/buildings/` 的图画出：
 
@@ -295,22 +297,22 @@ uv run --no-sync export experiment=unit_icons ckpt_path=/path/to/checkpoint.ckpt
 测试仍用单位测试画面，每张画面只对单位图片计分；也用 `eval/villages/`，只对建筑计分：报告多一个 `building_types`，计数相同，但每个类别换成其建筑，所以等级找错的建筑在这里算对，在主要计数里算错。`styles` 给每种占地大小各自的计数。
 
 ```bash
-uv run --no-sync train experiment=village_v6
-uv run --no-sync evaluate experiment=village_v6 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict experiment=village_v6 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export experiment=village_v6 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v7
+uv run --no-sync evaluate experiment=village_v7 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v7 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v7 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-每一代的完整配置集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任务基础文件（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成画面训练；`village_v2` 至 `village_v6_lite` 改从合成集与伪标注真实画面读文件训练（配置位于 `configs/data/dataset/village_v*.yaml`，每个 batch 混入真实画面，`village_v5` 至 `village_v6_lite` 为 `real_share=0.45`，其余为 `0.3`，由 2 个 loader worker 做最多 `real_zoom` 1.25 倍缩放，再于 GPU 上以 `data.gpu_augment=true` 执行批量画面劣化与色彩抖动），不读取 `eval/`，只依验证清单上建筑的 `val/right` 挑选 checkpoint。目前旗舰 `village_v6` 将 `CoC-RepNet` 扩宽为 `width=160` 并扩充至 659 类（训练 16 个 epoch 于 `synthetic/20261203_village_v6_20k` + `pseudo-v5`），而 `village_v6_lite` 采用 `mobilenetv4_conv_small.e2400_r224_in1k` 配对 `pseudo-v6` 并支持可选的教师软蒸馏（`model.teacher_ckpt`、`model.distill_weight`、`model.distill_temp`）。
+每一代的完整配置集中在 `configs/experiment/village_v*.yaml`，而 `configs/model/` 只保留任务基础文件（`mnist`、`unit_icons`、`village`）。`village_v1` 只用合成画面训练；`village_v2` 至 `village_v7_lite` 改从合成集与伪标注真实画面读文件训练（配置位于 `configs/data/dataset/village_v*.yaml`，每个 batch 混入真实画面，`village_v5` 至 `village_v7_lite` 为 `real_share=0.45`，其余为 `0.3`，由 2 个 loader worker 做最多 `real_zoom` 1.25 倍缩放，再于 GPU 上以 `data.gpu_augment=true` 执行批量画面劣化与色彩抖动），不读取 `eval/`，只依验证清单上建筑的 `val/right` 挑选 checkpoint。目前旗舰 `village_v7`（`mobilenetv4_conv_medium`、`width=160`、16 个 epoch）与高帧率 `village_v7_lite`（`mobilenetv4_conv_small`、`width=128`、12 个 epoch）共用 `configs/data/dataset/village_v7.yaml`，涵盖全部 905 个双世界类别（`data.night_buildings=true`），并保留可选的教师软蒸馏（`model.teacher_ckpt`、`model.distill_weight`、`model.distill_temp`）。
 
 ```bash
-uv run --no-sync train experiment=village_v5                                                # 631 类 Quality Focal + CIoU + EMA
-uv run --no-sync train experiment=village_v5_lite                                           # 631 类高帧率 Lite 规格
-uv run --no-sync train experiment=village_v6                                                # 659 类旗舰（气泡 + 夜世界杂物，width=160）
-uv run --no-sync train experiment=village_v6_lite                                           # 659 类高帧率 Lite 规格于 pseudo-v6
+uv run --no-sync train experiment=village_v6                                                # 659 类日间旗舰（气泡 + 夜世界杂物，width=160）
+uv run --no-sync train experiment=village_v6_lite                                           # 659 类日间高帧率 Lite 规格于 pseudo-v6
+uv run --no-sync train experiment=village_v7                                                # 905 类双世界旗舰（主村庄 + 夜世界，width=160）
+uv run --no-sync train experiment=village_v7_lite                                           # 905 类双世界高帧率 Lite 规格
 ```
 
-输入与解码都和单位检测器相同，只是每张输出 300 行而不是 100 行（一座满的基地有远超过 100 栋建筑），`village_v6` / `village_v6_lite` 每行输出 659 个 logit（`village_v1`–`village_v5_lite` 为 631 个）。标签对照依次列出单位、建筑（`kind: building`、`class_id`、`levels`、`footprint`）与顶端气泡（`kind: bubble`、`class_id`、`full`）。每个建筑类别都是 `day` 类别，所以在建筑大师基地画面上没有任何一个能胜出。
+输入与解码都和单位检测器相同，只是每张输出 300 行而不是 100 行（一座满的基地有远超过 100 栋建筑），`village_v7` / `village_v7_lite` 每行输出 905 个 logit（`village_v6` / `village_v6_lite` 为 659 个，`village_v1`–`village_v5_lite` 为 631 个）。标签对照依次列出单位（`0..143`）、主村庄建筑（`144..630`、`world: day`）、顶端气泡（`631..658`，按村庄展开为 `world: day` 与 `world: night` 条目）与建筑大师基地建筑（`659..904`、`world: night`），解码时通过 `world` 掩码即可干净区分日夜两座村庄的建筑类别。
 
 ### 从数据到验证过的模型
 
@@ -404,7 +406,7 @@ uv run --no-sync evaluate experiment=field_night_v1 ckpt_path=/path/to/checkpoin
 uv run --no-sync export experiment=field_night_v1 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/night-field.onnx
 ```
 
-The first channel covers the inner ground only. The outer deployment boundary remains unverified. Use the night checkpoint with its matching experiment. The two other channels learn from synthetic layouts and sprite matches on the training split. Real no-deploy references are one-tile expansions of annotated footprints and walls, so their scores measure agreement with this geometric rule.
+第一通道仅涵盖 34x34 内场地，外围可下兵边界尚未完成实机验证；夜世界 checkpoint 需搭配对应的 `field_night_v1` 实验配置使用。另两个通道由合成布局与训练集的精灵比对学习；真实画面的不可下兵参考来自已标注建筑与城墙占地向外扩张一格的结果，因此其分数衡量与该几何规则的一致度。
 
 ## 运行训练
 

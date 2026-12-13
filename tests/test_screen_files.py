@@ -17,7 +17,13 @@ from hydra.core.hydra_config import HydraConfig
 from coc_vision.eval import evaluate
 from coc_vision.train import train
 from coc_vision.export import export
-from coc_vision.pseudo_label import load_armies, write_split, exam_screens, label_screens
+from coc_vision.pseudo_label import (
+    load_armies,
+    write_split,
+    exam_screens,
+    pseudo_label,
+    label_screens,
+)
 from coc_vision.data.screen_file_datamodule import ScreenFileDataModule
 from coc_vision.data.components.screen_files import ScreenFiles, MixedBatches
 from coc_vision.models.components.box_metrics import Frame
@@ -274,6 +280,127 @@ def test_confident_buildings_become_labels_and_the_rest_ignore_regions(tmp_path:
     assert screen["boxes"][-1]["box"] == [0, 728, 1600, 900]
 
 
+def test_night_pseudo_labels_require_a_night_detector(tmp_path: Path) -> None:
+    """Decode a tagged opening with night logits and keep the tag in the labels."""
+    path = tmp_path / "opening.png"
+    Image.new("RGB", (1600, 900)).save(path)
+    (tmp_path / "worlds.tsv").write_text("opening\tnight\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="builder base"):
+        label_screens(_Model(), [path], (36, 64), 0.7, 0.3, [])  # ty: ignore[invalid-argument-type]
+
+    class NightModel(_Model):
+        labels: ClassVar[dict[str, Any]] = {
+            "classes": [
+                _CLASSES[0],
+                {
+                    **_CLASSES[1],
+                    "world": "night",
+                    "key": "night/BB_Cannon_3",
+                    "class_id": "BB_Cannon_3",
+                },
+            ]
+        }
+
+        def _frames_of(
+            self, decoded: tuple[torch.Tensor, ...], batch: tuple[Any, ...]
+        ) -> list[Frame]:
+            assert batch[2].tolist() == [1]
+            return super()._frames_of(decoded, batch)
+
+    (screen,) = label_screens(NightModel(), [path], (36, 64), 0.7, 0.3, [])  # ty: ignore[invalid-argument-type]
+    assert screen["world"] == "night"
+    assert screen["boxes"][0]["key"] == "night/BB_Cannon_3"
+
+
+def test_pseudo_label_reads_txt_lists_and_enforces_night_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pseudo_label` resolves `.txt` split lists, rejects night `army=true` and partial `val_count` before loading checkpoints, and writes frozen splits."""
+    root = tmp_path / "coc"
+    frames_dir = root / "raw" / "screens" / "night_batch"
+    frames_dir.mkdir(parents=True)
+    (root / "eval").mkdir(parents=True)
+    for stem in ("s1", "s2"):
+        Image.new("RGB", (64, 36)).save(frames_dir / f"{stem}.png")
+    (frames_dir / "worlds.tsv").write_text("s1\tnight\ns2\tnight\n", encoding="utf-8")
+    split_txt = root / "split.txt"
+    split_txt.write_text(
+        "raw/screens/night_batch/s1.png\nraw/screens/night_batch/s2.png\n", encoding="utf-8"
+    )
+
+    def _cfg(out_name: str, *, val_count: int = 0, army: bool = False) -> DictConfig:
+        return DictConfig({
+            "paths": {"coc_data_dir": str(root)},
+            "frames": str(split_txt),
+            "eval_dir": str(root / "eval"),
+            "out_dir": str(root / "labels" / out_name),
+            "ckpt_path": str(tmp_path / "missing.ckpt"),
+            "val_count": val_count,
+            "army": army,
+            "keep_score": 0.7,
+            "ignore_score": 0.3,
+            "ignore_regions": [[0, 728, 1600, 900]],
+            "batch_size": 2,
+            "seed": 0,
+            "data": {},
+            "model": {},
+        })
+
+    # Partial night splits and army manifests fail before touching the checkpoint.
+    with pytest.raises(ValueError, match="Keep both stages together"):
+        pseudo_label(_cfg("partial", val_count=1))
+    with pytest.raises(ValueError, match="Army manifests"):
+        pseudo_label(_cfg("army_night", val_count=0, army=True))
+
+    class _FakeData:
+        image_size = (36, 64)
+
+    class _FakeNightModel(_Model):
+        labels: ClassVar[dict[str, Any]] = {
+            "classes": [
+                _CLASSES[0],
+                {
+                    **_CLASSES[1],
+                    "world": "night",
+                    "key": "night/BB_Cannon_3",
+                    "class_id": "BB_Cannon_3",
+                },
+            ]
+        }
+
+        def load_state_dict(self, state: dict[str, Any]) -> None:
+            self._loaded = state
+
+        def on_load_checkpoint(self, ckpt: dict[str, Any]) -> None:
+            pass
+
+        def eval(self) -> "_FakeNightModel":
+            return self
+
+        def to(self, _device: str) -> "_FakeNightModel":
+            return self
+
+    objs = iter([_FakeData(), _FakeNightModel()])
+    monkeypatch.setattr(hydra.utils, "instantiate", lambda _cfg: next(objs))
+    monkeypatch.setattr(torch, "load", lambda *_args, **_kwargs: {"state_dict": {}})
+
+    record = pseudo_label(_cfg("frozen_train", val_count=0))
+    out = root / "labels" / "frozen_train"
+    assert record["screens"] == {"val": 0, "train": 2}
+    assert record["labelled_boxes"] == 2
+    listing = json.loads((out / "labels.json").read_text(encoding="utf-8"))
+    assert [s["file"] for s in listing["screens"]] == [
+        "raw/screens/night_batch/s1.png",
+        "raw/screens/night_batch/s2.png",
+    ]
+    assert all(s["world"] == "night" for s in listing["screens"])
+    assert (out / "train.txt").read_text(encoding="utf-8").splitlines() == [
+        "raw/screens/night_batch/s1.png",
+        "raw/screens/night_batch/s2.png",
+    ]
+    assert (out / "val.txt").read_text(encoding="utf-8") == ""
+
+
 def test_the_split_keeps_its_count_apart(tmp_path: Path) -> None:
     """`labels.json` holds every screen; `val.txt` lists `val_count` of them and `train.txt` the rest."""
     screens = [
@@ -517,6 +644,51 @@ def test_village_v6_and_v6_lite_bind_bubbles_and_task_defaults(tmp_path: Path) -
                     config_name=cfg_name, overrides=[f"experiment={exp_name}", "ckpt_path=x.ckpt"]
                 )
             assert composed.model.num_classes == 659
+            assert str(composed.data.bubbles_dir).endswith("raw/art/bubbles/19.32.4") or str(
+                composed.data.bubbles_dir
+            ).endswith(r"raw\art\bubbles\19.32.4")
+
+
+def test_village_v7_and_v7_lite_bind_night_buildings_and_task_defaults(tmp_path: Path) -> None:
+    """`experiment=village_v7` and `village_v7_lite` share the 905-class dual-world dataset across tasks."""
+    v7 = _compose(["experiment=village_v7"], tmp_path, tmp_path / "run_v7")
+    expected_synth = [
+        tmp_path / "synthetic" / "20261213_village_v7_day",
+        tmp_path / "synthetic" / "20261213_village_v7_6k",
+    ]
+    assert [Path(d) for d in v7.data.synthetic_dirs] == expected_synth
+    assert len(v7.data.train_lists) == 4
+    assert len(v7.data.val_lists) == 4
+    assert any("20261213_night_pseudo_v7a" in str(p) for p in v7.data.train_lists)
+    assert any("20261212_night_village_sprites" in str(p) for p in v7.data.val_lists)
+    assert v7.data.night_buildings is True
+    assert v7.model.num_classes == 905
+    assert v7.model.net.width == 160
+    assert v7.model.anneal_epochs == 0
+
+    lite = _compose(["experiment=village_v7_lite"], tmp_path, tmp_path / "run_v7_lite")
+    assert [Path(d) for d in lite.data.synthetic_dirs] == expected_synth
+    assert [Path(p) for p in lite.data.train_lists] == [Path(p) for p in v7.data.train_lists]
+    assert [Path(p) for p in lite.data.val_lists] == [Path(p) for p in v7.data.val_lists]
+    assert lite.data.night_buildings is True
+    assert lite.model.num_classes == 905
+    assert lite.model.net.backbone == "mobilenetv4_conv_small.e2400_r224_in1k"
+
+    for exp_name, expected_epochs in (("village_v7", 16), ("village_v7_lite", 12)):
+        GlobalHydra.instance().clear()
+        with initialize(config_path="../configs"):
+            raw = compose(config_name="train.yaml", overrides=[f"experiment={exp_name}"])
+        assert raw.trainer.max_epochs == expected_epochs
+
+    for cfg_name in ("eval.yaml", "export.yaml", "predict.yaml", "pseudo_label.yaml"):
+        for exp_name in ("village_v7", "village_v7_lite"):
+            GlobalHydra.instance().clear()
+            with initialize(config_path="../configs"):
+                composed = compose(
+                    config_name=cfg_name, overrides=[f"experiment={exp_name}", "ckpt_path=x.ckpt"]
+                )
+            assert composed.model.num_classes == 905
+            assert composed.data.night_buildings is True
             assert str(composed.data.bubbles_dir).endswith("raw/art/bubbles/19.32.4") or str(
                 composed.data.bubbles_dir
             ).endswith(r"raw\art\bubbles\19.32.4")

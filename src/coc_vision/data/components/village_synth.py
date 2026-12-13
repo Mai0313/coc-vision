@@ -137,20 +137,21 @@ class Building:
         }
 
 
-def load_buildings(buildings_dir: str | Path, first_index: int = 0) -> list[Building]:
-    """Read `manifest.json` in `buildings_dir` and group the home village buildings' pictures into classes.
+def load_buildings(buildings_dir: str | Path, first_index: int = 0, world: str = "day") -> list[Building]:
+    """Read `manifest.json` in `buildings_dir` and group one village's building pictures into classes.
 
     Args:
         buildings_dir: The version folder holding `manifest.json`.
         first_index: Index of the first class, so building classes can follow other classes.
+        world: Village to load (day or night).
 
     Returns:
-        One class per `class_id` of a `kind: building`, `world: day` picture, in manifest order.
+        One class per `class_id` of a building in this world, in manifest order.
     """
     manifest = json.loads((Path(buildings_dir) / "manifest.json").read_text(encoding="utf-8"))
     classes: dict[str, Building] = {}
     for pic in manifest["images"]:
-        if pic["world"] != "day" or pic["kind"] != "building":
+        if pic["world"] != world or pic["kind"] != "building":
             continue
         b = classes.get(pic["class_id"])
         if b is None:
@@ -160,7 +161,7 @@ def load_buildings(buildings_dir: str | Path, first_index: int = 0) -> list[Buil
                 name=pic["name"],
                 en=pic["en"] or pic["name"],
                 zh=pic["zh"],
-                world="day",
+                world=world,
                 kind="building",
                 levels=list(pic["levels"]),
                 footprint=list(pic["footprint"]),
@@ -391,6 +392,7 @@ class _Item:
     patch: bool = False
     name: str = ""
     is_building: bool = False
+    is_wall: bool = False
 
     @property
     def depth(self) -> tuple[int, int]:
@@ -422,6 +424,19 @@ VillageItem = _Item
 def composite_rgba(canvas: Image.Image, image: Image.Image, x: int, y: int) -> bool:
     """Alpha-composite ``image`` onto ``canvas`` at ``(x, y)``."""
     return _composite(canvas, image, x, y)
+
+
+def night_camera(rng: np.random.Generator) -> tuple[float, tuple[float, float]]:
+    """Sample both measured zoom bands and the cropped second-stage camera."""
+    close = _chance(rng, 0.2)
+    t = float(rng.uniform(42, 46) if close else rng.uniform(30.5, 34))
+    x = rng.uniform(1110, 1200) if close and _chance(rng, 0.45) else rng.uniform(685, 915)
+    return t, (float(x), float(rng.uniform(320, 555)))
+
+
+def night_ground_centre(centre: tuple[float, float], t: float) -> tuple[float, float]:
+    """Both night backdrops put the inner diamond 26 source pixels below the anchor at 56 px/tile."""
+    return centre[0], centre[1] - t * 26 / 56
 
 
 def tile_corner(i: float, j: float, t: float) -> tuple[float, float]:
@@ -482,9 +497,11 @@ class VillageRenderer:
             ImageDraw.Draw(alpha).rectangle(self.EDITOR_FLOOR, fill=255)
             self.editor_ground.putalpha(alpha)
         self.types: dict[str, list[Building]] = {}
+        self.night_types: dict[str, list[Building]] = {}
         for b in self.classes:
-            self.types.setdefault(b.name, []).append(b)
-        for levels in self.types.values():
+            types = self.night_types if b.world == "night" else self.types
+            types.setdefault(b.name, []).append(b)
+        for levels in (*self.types.values(), *self.night_types.values()):
             levels.sort(key=lambda b: b.levels[0])
         self.names = {b.index: b.name for b in self.classes}
         self._cache: dict[str, _Picture] = {}
@@ -495,11 +512,15 @@ class VillageRenderer:
         self.night_walls, self.night_obstacles, _, self.night_decorations = self._world_assets(
             pics, "night"
         )
-        self.night_types = self._night_building_groups(pics)
+        self.label_night = bool(self.night_types)
+        if not self.label_night:
+            self.night_types = self._night_building_groups(pics)
         self.grounds = self._grounds([p for p in pics if p["kind"] == "ground"], world="day")
         night_grounds = self._grounds([p for p in pics if p["kind"] == "ground"], world="night")
         self.has_night = bool(night_grounds or self.night_types)
         self.night_grounds = night_grounds
+        if self.label_night and not (night_grounds and self.night_walls):
+            raise ValueError("Labelled builder bases require night ground and walls.")
         self.bubbles = list(bubbles)
         self.bubbles_dir = Path(bubbles_dir) if bubbles_dir else None
         self._bubble_cache: dict[str, Image.Image] = {}
@@ -808,7 +829,7 @@ class VillageRenderer:
             }[(right, left)]
             pic = pieces.get(variant) or pieces.get("post")
             if pic is not None:
-                items.append(_Item(self._picture(pic), i, j, 1))
+                items.append(_Item(self._picture(pic), i, j, 1, is_wall=True))
         return items
 
     def _wall_cells(self, free: np.ndarray, rng: np.random.Generator) -> set[tuple[int, int]]:
@@ -914,12 +935,14 @@ class VillageRenderer:
         t: float,
         centre: tuple[float, float],
         rng: np.random.Generator,
+        *,
+        include_walls: bool = False,
     ) -> Image.Image:
         """Draw the ground a battle forbids deploying on: every tile within one of a building, darkened, often as a checkerboard of its tiles, inside a thin red line."""
         cfg = self.config
         taken = np.zeros((MAP_TILES + 2, MAP_TILES + 2), bool)
         for it in items:
-            if it.is_building:
+            if it.is_building or (include_walls and it.is_wall):
                 taken[it.i0 : it.i0 + it.n + 2, it.j0 : it.j0 + it.n + 2] = True
         zone = taken[1:-1, 1:-1]
         # Each screen pixel's tile, inverting `_corner`: x gives i + j, y gives j - i.
@@ -1182,27 +1205,34 @@ class VillageRenderer:
             The RGB screen, the detectable boxes as `(n, 4)` `x1, y1, x2, y2` screen pixels, and their class indices; -1 marks an object too hidden to charge a detector for.
         """
         cfg = self.config
-        t = float(rng.uniform(*cfg.tile_px))
-        centre = (float(rng.uniform(*cfg.centre_x)), float(rng.uniform(*cfg.centre_y)))
-        screen = self._ground(rng, t, centre, world=world)
-        free = np.ones((MAP_TILES, MAP_TILES), bool)
-        # The base's level, which every building and wall follows.
-        q = float(rng.random())
-        roster = (
-            self._roster(rng, q, _chance(rng, cfg.p_mixed_levels), world=world)
-            if buildings
-            else []
-        )
-        if buildings and _chance(rng, cfg.p_packed):
-            items, cells = self._packed(free, rng, roster, world=world)
-            items += self._walls(free, rng, q, cells, world=world)
+        labelled = world == "night" and buildings and self.label_night
+        if labelled:
+            t, centre = night_camera(rng)
+            screen = self._ground(rng, t, night_ground_centre(centre, t), world=world)
+            structures, walls, clutter = self.night_layout(rng, float(rng.random()))
+            items = structures + walls + clutter
         else:
-            items = self._buildings(free, rng, roster)
-            items += self._walls(free, rng, q, world=world)
-        items += self._clutter(free, rng, world=world)
+            t = float(rng.uniform(*cfg.tile_px))
+            centre = (float(rng.uniform(*cfg.centre_x)), float(rng.uniform(*cfg.centre_y)))
+            screen = self._ground(rng, t, centre, world=world)
+            free = np.ones((MAP_TILES, MAP_TILES), bool)
+            # The base's level, which every building and wall follows.
+            q = float(rng.random())
+            roster = (
+                self._roster(rng, q, _chance(rng, cfg.p_mixed_levels), world=world)
+                if buildings
+                else []
+            )
+            if buildings and _chance(rng, cfg.p_packed):
+                items, cells = self._packed(free, rng, roster, world=world)
+                items += self._walls(free, rng, q, cells, world=world)
+            else:
+                items = self._buildings(free, rng, roster)
+                items += self._walls(free, rng, q, world=world)
+            items += self._clutter(free, rng, world=world)
         items.sort(key=lambda it: it.depth)
-        if buildings and _chance(rng, cfg.p_zone):
-            screen = self._zone(screen, items, t, centre, rng)
+        if buildings and _chance(rng, 0.5 if labelled else cfg.p_zone):
+            screen = self._zone(screen, items, t, centre, rng, include_walls=labelled)
 
         f = t / REF_TILE
         w, h = round(SCREEN_W / f), round(SCREEN_H / f)

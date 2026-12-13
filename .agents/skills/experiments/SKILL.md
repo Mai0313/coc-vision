@@ -1,7 +1,7 @@
 ---
 name: experiments
 description: >-
-  Manage detector datasets, Hydra experiment configs, model architecture explorations, and the ablation ledger in coc-vision. Load before adding or changing anything under configs/, planning or running a new detector generation (pseudo-labelling, Noisy Student training, loss or backbone sweeps), or looking up past v1-v6 ablation recipes and benchmarks.
+  Manage detector datasets, Hydra experiment configs, model architecture explorations, and the ablation ledger in coc-vision. Load before adding or changing anything under configs/, planning or running a new detector generation (pseudo-labelling, Noisy Student training, loss or backbone sweeps), or looking up past v1-v7 ablation recipes and benchmarks.
 user-invocable: false
 disable-slash-command: true
 ---

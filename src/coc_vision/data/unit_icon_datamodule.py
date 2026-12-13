@@ -73,6 +73,7 @@ class UnitIconDataModule(LightningDataModule):
         editor_ground: The empty layout-editor screen some villages stand on, or `None`.
         village: Overrides of the village layout's ranges (`VillageConfig` fields).
         eval_dir: The test set's folder, which `backgrounds_dir`, `hud_dirs`, `editor_ground` and `bubbles_dir` may not lie in.
+        night_buildings: Append builder base building classes after all existing classes.
         bubbles_dir: Optional directory of extracted overhead bubble indicators (`manifest.json`), or `None`.
 
     Raises:
@@ -106,6 +107,7 @@ class UnitIconDataModule(LightningDataModule):
         village: dict[str, Any] | None = None,
         eval_dir: str | None = None,
         bubbles_dir: str | None = None,
+        night_buildings: bool = False,
     ) -> None:
         super().__init__()
         background_box = tuple(int(v) for v in background_box) if background_box else None
@@ -156,6 +158,13 @@ class UnitIconDataModule(LightningDataModule):
             if self.bubbles_dir is not None
             else []
         )
+        if night_buildings:
+            if self.buildings_dir is None:
+                raise ValueError("night_buildings requires buildings_dir")
+            night = load_buildings(self.buildings_dir, first_index=self.num_classes, world="night")
+            if not night:
+                raise ValueError("No builder base building classes in the manifest.")
+            self.buildings.extend(night)
         self.data_train: Dataset[Any] | None = None
         self.data_val: Dataset[Any] | None = None
         self.data_test: Dataset[Any] | None = None
@@ -185,10 +194,11 @@ class UnitIconDataModule(LightningDataModule):
                 "width": self.image_size[1],
                 "frame": {"width": SCREEN_W, "height": SCREEN_H},
             },
-            "classes": (
+            "classes": sorted(
                 [u.to_dict() for u in self.units]
                 + [b.to_dict() for b in self.buildings]
-                + [bub.to_dict() for bub in self.bubbles]
+                + [bub.to_dict() for bub in self.bubbles],
+                key=lambda entry: entry["index"],
             ),
         }
 
