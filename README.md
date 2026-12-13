@@ -6,7 +6,7 @@
 
 </div>
 
-Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc): a detector of unit pictures on any screen and of home village buildings with their level, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
+Clash of Clans vision models for [Mai0313/ai_coc](https://github.com/Mai0313/ai_coc): a dual-world detector of unit pictures, home village buildings, overhead bubbles, and builder base buildings with their levels, plus field segmentation models, trained with PyTorch Lightning + Hydra and managed with `uv`. Built from [Mai0313/lightning-hydra-template](https://github.com/Mai0313/lightning-hydra-template), whose MNIST example stays as the template's end-to-end check.
 
 Other Languages: [English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -166,6 +166,8 @@ data/coc/labels/20261212_night_split/val.txt       26 + 24
 data/coc/eval/night/frames/                       56 + 48
 ```
 
+Reviewed Stage 1 and Stage 2 openings (`eval/night/`) plus targeted own-village Clock Tower screens (`eval/night_own/`) can be combined into `eval/night_benchmark/` via `uv run --no-sync python -m scripts.prepare_night_benchmark` for `evaluate` (`data.building_exams_dir=data/coc/eval/night_benchmark`).
+
 ### `synthetic/<YYYYMMDD>_<name>_<count>/`
 
 ```text
@@ -206,7 +208,7 @@ uv run --no-sync pseudo_label ckpt_path=/path/to/checkpoint.ckpt name=20261201_a
 
 ### Dataset versions
 
-`configs/data/dataset/<name>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<name>`; `village_v2.yaml` is the data `village_v2` trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `village_v3.yaml` uses the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), `village_v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`), `village_v5.yaml` updates them with `v4c`'s labels (`pseudo-v4`, 171,129 labelled boxes), `village_v5_lite.yaml` uses `v5`'s labels (`pseudo-v5`, 173,464 labelled boxes), `village_v6.yaml` pairs `synthetic/20261203_village_v6_20k` (bubbles, Night clutter, cleaned sprite mattes) with `pseudo-v5`, and `village_v6_lite.yaml` trains on `synthetic/20261203_village_v6_20k` plus `pseudo-v6` (174,281 labelled / 2,282 ignored boxes). Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
+`configs/data/dataset/<name>.yaml` names what one training run reads: the `synthetic_dirs`, the `train_lists` of real screens trained on and the `val_lists` that choose the checkpoint. A new data version is a new file there, selected with `data/dataset=<name>`; `village_v2.yaml` is the data `village_v2` trained and validated on (the 20,000 screens of `synthetic/20261201_village_20k`, the 450 screens of `train.txt` and the 50 of `val.txt` of `labels/20261201_scout_pseudo-v1`), `village_v3.yaml` uses the three `pseudo-v2b` scout label sets (1,801 training and 200 validation screens, the armies batch carrying its card-row unit labels), `village_v4.yaml` updates those same splits with `v3`'s labels (`pseudo-v3`), `village_v5.yaml` updates them with `v4c`'s labels (`pseudo-v4`, 171,129 labelled boxes), `village_v5_lite.yaml` uses `v5`'s labels (`pseudo-v5`, 173,464 labelled boxes), `village_v6.yaml` pairs `synthetic/20261203_village_v6_20k` (bubbles, Night clutter, cleaned sprite mattes) with `pseudo-v5`, `village_v6_lite.yaml` trains on `synthetic/20261203_village_v6_20k` plus `pseudo-v6` (174,281 labelled / 2,282 ignored boxes), and `village_v7.yaml` (shared by `village_v7` and `village_v7_lite`) combines `synthetic/20261213_village_v7_day` (17,977 day synthetic screens) and `synthetic/20261213_village_v7_6k` (6,000 dual-world screens with labelled builder base buildings) with `labels/20261213_night_pseudo_v7a` (527 real builder base openings) and `pseudo-v6`. Loading refuses any listed file, any synthetic set, and any background, HUD source or editor floor that lies under `eval/`.
 
 ### Where it comes from
 
@@ -285,7 +287,7 @@ The label map's `input` and `output` sections repeat these numbers.
 
 ## Village Detector
 
-The same network also finds the home village's buildings, each with its level (487 `kind: building`, `world: day` `class_id` classes for 19.32.4 after the 144 unit classes), and in `village_v6` adds 28 overhead bubble classes (659 classes total). Walls, traps, obstacles, decorations and the builder base's buildings are not classes; builder base battle screens instead render unboxed Night buildings, walls, and ground textures (`world: night`, `label: -2`) to suppress background false positives.
+The same network also finds the home village's buildings, each with its level (487 `kind: building`, `world: day` `class_id` classes for 19.32.4 after the 144 unit classes), adds 28 overhead bubble classes in `village_v6` (659 classes total), and appends 246 builder base building classes (`data.night_buildings=true`, `world: night`) in `village_v7` / `village_v7_lite` (905 classes total, keeping indices `0..658` unchanged). Walls, traps, obstacles and decorations are not classes; under `village_v6` builder base battle screens render unboxed Night buildings, walls and ground textures (`world: night`, `label: -2`) to suppress false positives, while under `village_v7` they render full labelled builder base layouts across both zoom bands and stages.
 
 No source gives where buildings stand on real screens, so it trains only on synthetic ones, drawn by the [Village Map Geometry](#village-map-geometry) from `raw/art/buildings/`:
 
@@ -295,22 +297,22 @@ No source gives where buildings stand on real screens, so it trains only on synt
 It is tested on the unit test screens as before, each screen charged only for unit pictures, and on `eval/villages/`, charged only for buildings: the report adds `building_types`, the same counts with each class replaced by its building, so a building found at the wrong level counts as right there and wrong in the main counts. `styles` gives each footprint size its own counts.
 
 ```bash
-uv run --no-sync train experiment=village_v6
-uv run --no-sync evaluate experiment=village_v6 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
-uv run --no-sync predict experiment=village_v6 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
-uv run --no-sync export experiment=village_v6 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
+uv run --no-sync train experiment=village_v7
+uv run --no-sync evaluate experiment=village_v7 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync predict experiment=village_v7 trainer=gpu ckpt_path=/path/to/checkpoint.ckpt data.predict_dir=/path/to/screens
+uv run --no-sync export experiment=village_v7 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-village.onnx
 ```
 
-Each model generation lives cleanly in `configs/experiment/village_v*.yaml` while `configs/model/` keeps only task base configs (`mnist`, `unit_icons`, `village`). `village_v1` trains purely on synthetic screens; `village_v2` through `village_v6_lite` train from written synthetic sets plus pseudo-labelled real screens (`configs/data/dataset/village_v*.yaml`, mixing `real_share` 0.3 of every batch—0.45 in `village_v5` through `village_v6_lite`—with `real_zoom` 1.25 crop on the 2 loader workers and batched capture degradation + colour jitter on GPU via `data.gpu_augment=true`), choosing the checkpoint by building `val/right` without touching `eval/`. Current flagship `village_v6` widens `CoC-RepNet` (`width=160`) to 659 classes across 16 epochs on `synthetic/20261203_village_v6_20k` + `pseudo-v5`, while `village_v6_lite` pairs `mobilenetv4_conv_small.e2400_r224_in1k` with `pseudo-v6` and also supports optional teacher soft distillation (`model.teacher_ckpt`, `model.distill_weight`, `model.distill_temp`).
+Each model generation lives cleanly in `configs/experiment/village_v*.yaml` while `configs/model/` keeps only task base configs (`mnist`, `unit_icons`, `village`). `village_v1` trains purely on synthetic screens; `village_v2` through `village_v7_lite` train from written synthetic sets plus pseudo-labelled real screens (`configs/data/dataset/village_v*.yaml`, mixing `real_share` 0.3 of every batch—0.45 in `village_v5` through `village_v7_lite`—with `real_zoom` 1.25 crop on the 2 loader workers and batched capture degradation + colour jitter on GPU via `data.gpu_augment=true`), choosing the checkpoint by building `val/right` without touching `eval/`. Current flagship `village_v7` (`mobilenetv4_conv_medium`, `width=160`, 16 epochs) and high-FPS `village_v7_lite` (`mobilenetv4_conv_small`, `width=128`, 12 epochs) share `configs/data/dataset/village_v7.yaml` and cover all 905 dual-world classes (`data.night_buildings=true`), preserving `v6`'s optional teacher soft distillation (`model.teacher_ckpt`, `model.distill_weight`, `model.distill_temp`).
 
 ```bash
-uv run --no-sync train experiment=village_v5                                                # 631-class Quality Focal + CIoU + EMA
-uv run --no-sync train experiment=village_v5_lite                                           # 631-class high-FPS lite tier
-uv run --no-sync train experiment=village_v6                                                # 659-class flagship (bubbles + Night clutter, width=160)
-uv run --no-sync train experiment=village_v6_lite                                           # 659-class high-FPS lite tier on pseudo-v6
+uv run --no-sync train experiment=village_v6                                                # 659-class day flagship (bubbles + Night clutter, width=160)
+uv run --no-sync train experiment=village_v6_lite                                           # 659-class day high-FPS lite tier on pseudo-v6
+uv run --no-sync train experiment=village_v7                                                # 905-class dual-world flagship (day + builder base, width=160)
+uv run --no-sync train experiment=village_v7_lite                                           # 905-class dual-world high-FPS lite tier
 ```
 
-The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 659 logits per row in `village_v6` / `village_v6_lite` (631 in `village_v1`–`village_v5_lite`). The label map lists units, buildings (`kind: building`, `class_id`, `levels`, `footprint`), and overhead bubbles (`kind: bubble`, `class_id`, `full`). Every building class is `day`, so on a Night builder base screen none can win.
+The input and decoding are the unit detector's, with 300 rows instead of 100 (a full base has well over 100 buildings) and 905 logits per row in `village_v7` / `village_v7_lite` (659 in `village_v6` / `village_v6_lite`, 631 in `village_v1`–`village_v5_lite`). The label map lists units (`0..143`), home-village buildings (`144..630`, `world: day`), overhead bubbles (`631..658`, expanded into `world: day` and `world: night` entries), and builder base buildings (`659..904`, `world: night`), so world-masking during decoding cleanly separates home village and builder base classes.
 
 ### From data to a validated model
 

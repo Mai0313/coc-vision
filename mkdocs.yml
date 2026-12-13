@@ -59,6 +59,9 @@ nav:
           - train: Reference/coc_vision/train.md
   - Scripts:
       - gen_docs: Scripts/gen_docs.md
+      - prepare_night_benchmark: Scripts/prepare_night_benchmark.md
+      - prepare_night_ground: Scripts/prepare_night_ground.md
+      - prepare_night_split: Scripts/prepare_night_split.md
   # <<< auto-generated nav end
 
 theme:
