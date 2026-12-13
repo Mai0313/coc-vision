@@ -1,0 +1,57 @@
+# @package _global_
+
+# Builder base inner ground, no-deploy zone and walls.
+# uv run --no-sync train experiment=field_night_v1
+
+defaults:
+  - override /data: field
+  - override /data/dataset: field_night_v1
+  - override /model: field
+  - override /callbacks: default
+  - override /trainer: gpu
+  - override /logger: [csv, tensorboard]
+
+tags: ["field", "night_v1"]
+
+seed: 12345
+
+data:
+  out_stride: 2
+  batch_size: 32
+  num_workers: 3
+
+model:
+  world: night
+  ema_decay: 0.99
+  image_size: ${data.image_size}
+  out_stride: ${data.out_stride}
+  channel_weights: [1.0, 2.5, 1.0]
+  net:
+    backbone: mobilenetv4_conv_small.e2400_r224_in1k
+    out_stride: ${data.out_stride}
+    fpn_channels: 48
+    head_channels: 24
+
+trainer:
+  min_epochs: 1
+  max_epochs: 16
+  precision: bf16-mixed
+  gradient_clip_val: 1.0
+
+callbacks:
+  model_checkpoint:
+    monitor: "val/mean_iou"
+    mode: "max"
+  early_stopping:
+    monitor: "val/mean_iou"
+    mode: "max"
+    patience: 10
+
+test: False
+
+logger:
+  wandb:
+    tags: ${tags}
+    group: "field"
+  aim:
+    experiment: "field"

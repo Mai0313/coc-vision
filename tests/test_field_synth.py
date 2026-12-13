@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 import numpy as np
+import pytest
 from omegaconf import OmegaConf
+from scripts.prepare_night_ground import prepare as prepare_night_ground
 
 from coc_vision.synthesize_field import synthesize_field, _collect_hud_frames
 from coc_vision.prepare_field_labels import prepare_field_labels
@@ -216,6 +218,102 @@ def test_synthesize_field_end_to_end_and_resume(tmp_path: Path) -> None:
     synthesize_field(cfg)
     labels2 = json.loads((out_dir / "labels.json").read_text(encoding="utf-8"))
     assert len(labels2["records"]) == 5
+
+
+def test_night_measurements_must_match_frozen_split(tmp_path: Path) -> None:
+    """Inferred edges and hidden regions carry no loss."""
+    source = tmp_path / "raw/night/20261212_geometry"
+    split = tmp_path / "labels/20261212_night_split"
+    source.mkdir(parents=True)
+    split.mkdir(parents=True)
+    tiles = {
+        k: {"buildings": [[25, 25]], "walls": [[24, 25]]} for k in ("a.png", "b.png", "c.png")
+    }
+    (source / "tiles.json").write_text(json.dumps(tiles), encoding="utf-8")
+    header = "file,stage,scene,cx,cy,pitch,u_basis,v_basis\n"
+    (source / "camera.csv").write_text(
+        header + "a.png,1,grass,800,450,32,pair,pair\nb.png,2,cave,1150,450,44,ul,ll\n",
+        encoding="utf-8",
+    )
+    (source / "val_camera.csv").write_text(
+        header + "c.png,2,cave,820,430,31,pair,pair\n", encoding="utf-8"
+    )
+    (split / "train.txt").write_text("a.png\nb.png\n", encoding="utf-8")
+    (split / "val.txt").write_text("a.png\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="frozen val"):
+        prepare_night_ground(tmp_path)
+    (split / "val.txt").write_text("c.png\n", encoding="utf-8")
+    prepare_night_ground(tmp_path)
+    dest = tmp_path / "labels/20261212_night_field_sprites"
+    assert (dest / "train.txt").read_text(encoding="utf-8") == "a\nb\n"
+    assert (dest / "val.txt").read_text(encoding="utf-8") == "c\n"
+    with Image.open(dest / "masks/a.png") as image:
+        mask = np.asarray(image)
+    assert np.all(mask[-1, :, 1:] == MASK_IGNORE)
+    assert (mask[..., 1] == MASK_POS).sum() > (mask[..., 2] == MASK_POS).sum() > 0
+    with Image.open(dest / "masks/b.png") as im:
+        assert np.all(np.asarray(im)[..., 0] == MASK_IGNORE)
+    assert mask[144, 256, 0] == MASK_POS
+    assert mask[144, 450, 0] == MASK_NEG
+
+
+def test_night_field_masks_and_world_isolation(tmp_path: Path) -> None:
+    """Night scenes use the 34-tile inner ground and cannot resume a day dataset."""
+    folder = _write_fake_buildings_dir(tmp_path)
+    manifest = folder / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    for pic in data["images"]:
+        pic["world"] = "night"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    village = VillageRenderer(folder, [])
+    for packed in (0.0, 1.0):
+        village.config.p_packed = packed
+        for seed in range(5):
+            buildings, walls, _ = village.night_layout(np.random.default_rng(seed), 1.0)
+            assert walls
+            assert all(8 <= x <= 42 - b.n for b in buildings + walls for x in (b.i0, b.j0))
+    cfg = FieldSynthConfig(world="night", p_hud=0, p_zone=0)
+    sample = FieldRenderer(village=village, config=cfg).render(np.random.default_rng(19))
+    ground, zone, wall = sample.mask.transpose(2, 0, 1) == MASK_POS
+    np.testing.assert_array_equal(
+        ground, sample.lattice.render_diamond_mask(cfg.mask_size, lo=8, hi=42)
+    )
+    assert wall.any()
+    assert not (wall & ~ground).any()
+    assert zone.sum() > wall.sum()
+    assert not (wall & ~zone).any()
+    assert not sample.has_red_line
+
+    dest = tmp_path / "night"
+    task = OmegaConf.create({
+        "world": "night",
+        "out_dir": str(dest),
+        "buildings_dir": str(folder),
+        "eval_dir": str(tmp_path / "eval"),
+        "image_size": [144, 256],
+        "mask_size": [72, 128],
+        "count": 1,
+        "workers": 1,
+        "quality": 90,
+        "seed": 34,
+        "preview_count": 0,
+    })
+    synthesize_field(task)
+    saved = json.loads((dest / "labels.json").read_text(encoding="utf-8"))
+    assert saved["channels"] == ["inner_ground", "no_deploy", "wall"]
+    assert saved["records"][0]["lattice"] is None
+    task.world = "day"
+    with pytest.raises(ValueError, match="other world"):
+        synthesize_field(task)
+
+    for pic in data["images"]:
+        if pic["kind"] == "ground":
+            pic["world"] = "day"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    task.world = "night"
+    task.out_dir = str(tmp_path / "no_ground")
+    with pytest.raises(ValueError, match="night ground"):
+        synthesize_field(task)
 
 
 def _lattice_entry(path: Path, outcome: str, anchor: str = "red_line") -> dict[str, Any]:

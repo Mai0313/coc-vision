@@ -386,6 +386,26 @@ A standalone home-village dense segmentation pipeline (`FieldNet` + `FieldLitMod
     uv run --no-sync export experiment=field_v3 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/coc-field.onnx
     ```
 
+### `field_night_v1`
+
+```text
+raw/night/20261212_geometry/{camera,val_camera}.csv   file, stage, scene, cx, cy, pitch, u_basis, v_basis
+raw/night/20261212_geometry/tiles.json              buildings, walls (tile coordinates by frame)
+labels/20261212_night_field_sprites/                 inner_ground (34 x 34), no_deploy, wall
+eval/night_field/, eval/night_field_followup/        inner_ground, no_deploy, wall
+```
+
+```bash
+uv run --no-sync python -m scripts.prepare_night_ground
+uv run --no-sync synthesize_field world=night name=20261212_night_field_v1_2400 count=2400 seed=3201
+uv run --no-sync synthesize_field world=night name=20261212_night_field_v1_eval150 count=150 seed=3299
+uv run --no-sync train experiment=field_night_v1
+uv run --no-sync evaluate experiment=field_night_v1 ckpt_path=/path/to/checkpoint.ckpt
+uv run --no-sync export experiment=field_night_v1 ckpt_path=/path/to/checkpoint.ckpt output_path=/path/to/night-field.onnx
+```
+
+The first channel covers the inner ground only. The outer deployment boundary remains unverified. Use the night checkpoint with its matching experiment. The two other channels learn from synthetic layouts and sprite matches on the training split. Real no-deploy references are one-tile expansions of annotated footprints and walls, so their scores measure agreement with this geometric rule.
+
 ## Training
 
 Run training with the `train` console entry point and override any Hydra config key on the command line:

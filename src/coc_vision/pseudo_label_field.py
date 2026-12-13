@@ -403,21 +403,23 @@ def run_pseudo_label_field(cfg: DictConfig) -> dict[str, Any]:
     Returns:
         Summary statistics dictionary also written to `pseudo_stats.json`.
     """
-    ckpt_path = Path(str(cfg.ckpt_path))
+    if cfg.model.get("world", "day") != "day":
+        raise ValueError("pseudo_label_field only supports the home village.")
     screens_dir = Path(str(cfg.screens_dir))
     lattice_dir = Path(str(cfg.lattice_dir)) if cfg.get("lattice_dir") else None
     eval_dir = Path(str(cfg.eval_dir)) if cfg.get("eval_dir") else None
     out_dir = Path(str(cfg.out_dir))
     refuse_eval(eval_dir, [out_dir, screens_dir])
     if out_dir.exists() and any(out_dir.iterdir()) and not bool(cfg.get("overwrite", False)):
-        msg = f"Refusing to overwrite non-empty output directory {out_dir} without overwrite=true."
-        raise FileExistsError(msg)
+        raise FileExistsError(
+            f"Refusing to overwrite non-empty output directory {out_dir} without overwrite=true."
+        )
     masks_dir = out_dir / "masks"
     masks_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model: FieldLitModule = hydra.utils.instantiate(cfg.model)
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    ckpt = torch.load(Path(str(cfg.ckpt_path)), map_location="cpu", weights_only=True)
     model.load_state_dict(ckpt["state_dict"])
     model.on_load_checkpoint(ckpt)
     model.eval().to(device)
